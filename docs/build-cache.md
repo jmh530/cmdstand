@@ -29,7 +29,9 @@ The Windows compiler distribution matters even when the GCC version matches. In 
 
 ## macOS validation
 
-The macOS integration jobs for CmdStan 2.39.0 and 2.40.0 run the same probes against the installation each job has just built. After the integration and CmdStanPy checks, the step named `Probe model build reuse on macOS` records LDC, Make and Clang versions, both Make freshness results, the fixed-parameter results, timings and the stanc digest. For each `make -q` query the probe records 0 (current) or 1 (would rebuild) and fails on a Make error. Both hosted results are pending. Timings are observations and have no pass threshold.
+The `Probe model build reuse on macOS` step passed for both supported CmdStan releases in PR #13, after the integration and CmdStanPy checks. [CmdStan 2.39.0 job](https://github.com/jmh530/cmdstand/actions/runs/46157864873/job/141018381830) and [CmdStan 2.40.0 job](https://github.com/jmh530/cmdstand/actions/runs/46157864873/job/141018381766).
+
+Each job records LDC, Make and Clang versions, both Make freshness results, the fixed-parameter results, timings and the stanc digest. For each `make -q` query the probe records 0 (current) or 1 (would rebuild) and fails on a Make error. Timings are observations and have no pass threshold.
 
 ## Cost on the probe model
 
