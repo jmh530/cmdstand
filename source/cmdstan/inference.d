@@ -73,10 +73,11 @@ package(cmdstan) void addOption(T)(ref string[] args, string key, Nullable!T val
 }
 
 package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T data,
-        string[] methodArgs, InferenceOptions options)
+        string[] methodArgs, InferenceOptions options, scope string[] delegate(string) stageArguments = null)
 {
     import std.math : isFinite;
-    auto argv = [inputPath(executable)] ~ methodArgs;
+    auto exe = inputPath(executable);
+    string[] common;
     enforce!InferenceException(options.sigFigs >= -1 && options.sigFigs <= 18 && options.refresh >= 0,
                                "Invalid output precision or refresh interval");
     enforce!InferenceException(options.threads > 0 && options.timeout >= Duration.zero,
@@ -86,24 +87,27 @@ package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T 
     enforce!InferenceException(options.initRadius.isNull ||
         (!options.initial.path.length && options.initRadius.get.isFinite && options.initRadius.get >= 0),
         "Initialization needs one file or a finite nonnegative radius");
-    if (options.initial.path.length) argv ~= "init=" ~ inputPath(options.initial.path);
-    addOption(argv, "init", options.initRadius);
-    if (!options.seed.isNull) argv ~= ["random", "seed=" ~ options.seed.get.to!string];
-    if (options.threads > 1) argv ~= "num_threads=" ~ options.threads.to!string;
+    if (options.initial.path.length) common ~= "init=" ~ inputPath(options.initial.path);
+    addOption(common, "init", options.initRadius);
+    if (!options.seed.isNull) common ~= ["random", "seed=" ~ options.seed.get.to!string];
+    if (options.threads > 1) common ~= "num_threads=" ~ options.threads.to!string;
     string input;
     static if (is(T == JsonFile)) input = inputPath(data.path);
     MethodRun run;
     run.directory = newDirectory(options.outputDir, "run-");
-    static if (!is(T == JsonFile))
     {
         scope (failure) removeArtifactDirectory(run.directory);
-        input = buildPath(run.directory, "data.json");
-        writeStanJson(input, data);
+        static if (!is(T == JsonFile))
+        {
+            input = buildPath(run.directory, "data.json");
+            writeStanJson(input, data);
+        }
+        if (stageArguments !is null) methodArgs ~= stageArguments(run.directory);
     }
     run.csv = buildPath(run.directory, "output.csv");
     run.stdoutLog = buildPath(run.directory, "stdout.log");
     run.stderrLog = buildPath(run.directory, "stderr.log");
-    run.argv = argv ~ ["data", "file=" ~ input, "output", "file=" ~ run.csv,
+    run.argv = [exe] ~ methodArgs ~ common ~ ["data", "file=" ~ input, "output", "file=" ~ run.csv,
         "sig_figs=" ~ options.sigFigs.to!string, "refresh=" ~ options.refresh.to!string];
     try
     {
@@ -152,6 +156,24 @@ package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T 
         throw error;
     }
     return run;
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    import std.file : dirEntries, SpanMode, thisExePath, write;
+    import std.range : empty;
+    auto parent = newDirectory(null, "method-staging-");
+    scope (exit) removeArtifactDirectory(parent);
+    InferenceOptions options;
+    options.outputDir = parent;
+    string[] fail(string directory)
+    {
+        write(buildPath(directory, "partial.csv"), "incomplete");
+        throw new InferenceException("Cannot prepare input");
+    }
+    assertThrown!InferenceException(executeMethod(thisExePath(), ["x": 1], ["laplace"], options, &fail));
+    assert(dirEntries(parent, SpanMode.shallow).empty);
 }
 
 package(cmdstan) auto finishMethod(alias reader)(MethodRun run, bool retain)

@@ -46,6 +46,11 @@ int main(string[] args)
         return 0;
     }
     if (args.length > 1 && args[1] == "sample") return fakeChild(args);
+    if (args.length > 1 && args[1] == "wait-for-cancellation")
+    {
+        Thread.sleep(10.seconds);
+        return 0;
+    }
     if (args.length == 3 && args[1] == "exit") return args[2].to!int;
     // Deterministically exercise cleanup after siblings have already exited.
     import cmdstan.sampling : finishChild;
@@ -63,6 +68,21 @@ int main(string[] args)
     environment["STAN_NUM_THREADS"] = "3";
     mkdir(root);
     scope (success) rmdirRecurse(root);
+    {
+        import cmdstan.inference : executeMethod;
+        import std.exception : collectException;
+        InferenceOptions options;
+        options.outputDir = root;
+        options.onStart = (const MethodRun run) { throw new Exception("callback stopped the child"); };
+        auto error = collectException!InferenceException(executeMethod(thisExePath(), ["x": 1],
+            ["wait-for-cancellation"], options, (string dir) {
+                write(buildPath(dir, "prepared.csv"), "mode");
+                return ["prepared.csv"];
+            }));
+        assert(error !is null && error.msg.startsWith("callback stopped the child"));
+        assert(readText(buildPath(error.run.directory, "prepared.csv")) == "mode");
+        assert(exists(error.run.stderrLog) && exists(error.run.stdoutLog));
+    }
     checkSkippedDiagnoseInput(root);
     version (Windows)
     {
