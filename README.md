@@ -2,6 +2,20 @@
 
 CmdStanD is an independent D interface to existing CmdStan installations. The DUB package is `cmdstand` and the import is `cmdstan`. Its core requires Phobos. Reading a saved chain or writing data works without CmdStan.
 
+## First run
+
+Use DUB with LDC 1.43.0 on Linux, macOS or Windows, or DMD 2.114.0 on Linux or Windows. Earlier compiler releases are unverified. Install GNU Make and a C++ toolchain for your platform. On Windows use the UCRT64 GCC and `mingw32-make` tools on PATH. Point `CMDSTAN` at CmdStan 2.39.0 or 2.40.0, then run the following from the checkout root.
+
+```sh
+dub run --root=examples/bernoulli -- examples/bernoulli/bernoulli.stan
+```
+
+The example compiles the included model, samples two chains and prints the first draw of the probability parameter from each chain. CmdStanD manages its intermediate files. To use the unpublished checkout in another DUB project, add `"cmdstand": {"path": "../cmdstand"}` to its `dependencies`, adjusting the path to the checkout. After registry publication, consumers can use `dub add cmdstand@~>0.1.0`. Select `cmdstand:mir` only for ndslice interoperability.
+
+For a hierarchical logistic regression with partial pooling, run `dub run --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan`. It tunes adaptation, reports per-chain divergences and maximum-depth hits, and calculates a probability difference by pairing two groups at each draw.
+
+Generate the core API reference locally with `dub build --build=docs`; open the module pages under `docs/`, for example `sampling.html` or `posterior.html`. The project uses semantic versioning. During the 0.x series a minor release may change public APIs. Patch releases are intended for compatible fixes.
+
 ## Start with files
 
 ```d

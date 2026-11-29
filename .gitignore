@@ -12,9 +12,11 @@ __test__*
 /examples/draws/draw-traces
 /examples/mir-draws/mir-draw-traces
 /examples/mir-regression/mir-regression
+/examples/hierarchical-logistic/hierarchical-logistic
 /mir/cmdstand-mir-test-library
 /mir/mir-test-library
 /tests/integration/integration
 /tests/process/process-check
 /cmdstand
+/docs/*.html
 /benchmarks/bench-csv

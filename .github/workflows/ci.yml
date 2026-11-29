@@ -93,6 +93,9 @@ jobs:
       - name: Sample linear regression with Mir input and output
         if: runner.os == 'Linux' && matrix.stan == '2.40.0'
         run: dub run --root=examples/mir-regression -- examples/mir-regression/regression.stan
+      - name: Run hierarchical logistic regression and inspect sampler diagnostics
+        if: runner.os == 'Linux' && matrix.stan == '2.40.0'
+        run: dub run --skip-registry=all --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan
       - name: Probe model build reuse on macOS
         if: runner.os == 'macOS'
         shell: bash
