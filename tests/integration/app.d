@@ -36,20 +36,29 @@ private void checkSourceRecords(CmdStan stan, string root)
     setTimes(leaf, modified, modified);
     std.file.write(buildPath(second, "leaf.stan"), "real f() { return 3; }\n");
     CompileOptions options;
+    options.cacheDir = buildPath(root, "include cache");
     options.includePaths = [first, second];
-    JSONValue compileRecord()
+    JSONValue compileRecord(double expected, bool fresh = true)
     {
         auto model = stan.compile(source, options);
         scope (exit) model.close();
         auto record = buildRecord(model);
         auto staged = buildPath(dirName(model.executable), "record.stan");
-        assert(record["sourceSha256"].str == read(staged).sha256Of.toHexString);
+        if (fresh) assert(record["sourceSha256"].str == read(staged).sha256Of.toHexString);
+        auto csv = buildPath(root, "include draw.csv");
+        auto run = execute([model.executable, "sample", "algorithm=fixed_param",
+            "num_warmup=0", "num_samples=1", "output", "file=" ~ csv], null, Config.none, size_t.max, root);
+        enforce(run.status == 0, run.output);
+        assert(readSampleCsv(csv).column("value") == [expected]);
         assert(record["sourceStem"].str == "record" && record["cmdstanVersion"].str == stan.versionString);
         assert(record["installation"].str == stan.path && record["makeSettings"]["MAKE_VERSION"].str.length);
         return record;
     }
-    auto original = compileRecord();
-    assert(original == compileRecord(), "Record depends on the temporary build directory");
+    auto original = compileRecord(1);
+    options.forceRebuild = true;
+    assert(original == compileRecord(1), "Record depends on the temporary build directory");
+    options.forceRebuild = false;
+    assert(original == compileRecord(1, false));
     auto recordFile = buildPath(root, "previous-build.json");
     std.file.write(recordFile, original.toString);
     options.stagingRoot = buildPath(tempDir(), "cmdstand-checks-" ~ randomUUID.toString);
@@ -72,12 +81,12 @@ private void checkSourceRecords(CmdStan stan, string root)
     setTimes(leaf, modified, modified);
     assert(timeLastModified(leaf) == modified);
     assert(rebuildReason(stan, source, options, recordFile).canFind("sourceSha256"));
-    auto edited = compileRecord();
+    auto edited = compileRecord(2);
     assert(original["sourceSha256"] != edited["sourceSha256"]);
     options.includePaths = [second, first];
     std.file.write(recordFile, edited.toString);
     assert(rebuildReason(stan, source, options, recordFile).length);
-    auto reversed = compileRecord();
+    auto reversed = compileRecord(3);
     assert(edited["sourceSha256"] != reversed["sourceSha256"]);
     assert(reversed["includePaths"] == JSONValue([root, second, first]));
 
@@ -362,13 +371,59 @@ private void checkInitialValues(CompiledModel model, JsonFile data, string root)
     }
 }
 
+private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string root)
+{
+    CompileOptions options;
+    options.cacheDir = buildPath(root, "Bernoulli cache");
+    auto first = stan.compile(source, options);
+    scope (exit) first.close();
+    auto original = readText(first.buildLogPath);
+    auto hit = stan.compile(source, options);
+    scope (failure) hit.close();
+    assert(first.executable != hit.executable && readText(hit.buildLogPath) == original);
+    first.close();
+    options.forceRebuild = true;
+    options.make = buildPath(root, "missing Make");
+    try { stan.compile(source, options); assert(0, "forced build unexpectedly succeeded"); }
+    catch (CompilationException e) { rmdirRecurse(e.directory); }
+    options.make = null;
+    options.forceRebuild = false;
+    auto recovered = stan.compile(source, options);
+    scope (exit) recovered.close();
+    assert(readText(recovered.buildLogPath) == original);
+
+    options.forceRebuild = true;
+    auto fresh = stan.compile(source, options);
+    scope (exit) fresh.close();
+    auto replacement = readText(fresh.buildLogPath);
+    assert(replacement != original && readText(hit.buildLogPath) == original);
+    options.forceRebuild = false;
+    auto latest = stan.compile(source, options);
+    scope (exit) latest.close();
+    assert(readText(latest.buildLogPath) == replacement);
+
+    foreach (entry; dirEntries(options.cacheDir, "build.log", SpanMode.depth))
+        remove(entry.name);
+    auto repaired = stan.compile(source, options);
+    scope (exit) repaired.close();
+    assert(readText(repaired.buildLogPath) != replacement);
+    return hit; // Sample this private copy after the original and replacement have closed.
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
             "Usage: integration MODEL.stan [OUTPUT_PARENT_FOR_PYTHON]");
     auto root = buildPath(tempDir(), "cmdstand integration " ~ randomUUID.toString);
     mkdir(root);
-    scope (success) rmdirRecurse(root);
+    version (Windows)
+    {
+        // Cache entries below this test-owned directory can exceed MAX_PATH.
+        import cmdstan.internal.workspace : resolvedDirectory;
+        auto cleanupRoot = resolvedDirectory(root);
+    }
+    else alias cleanupRoot = root;
+    scope (success) rmdirRecurse(cleanupRoot);
     auto source = buildPath(root, "Bernoulli survey.stan");
     copy(args[1], source);
     auto stan = CmdStan.discover();
@@ -392,7 +447,7 @@ void main(string[] args)
         assert(readText(buildPath(error.directory, "build.log")).canFind("missing-helper.stan"));
         rmdirRecurse(error.directory);
     }
-    auto model = stan.compile(source);
+    auto model = checkCachedBernoulli(stan, source, root);
     scope (exit) model.close();
     auto recordFile = buildPath(dirName(model.executable), "build-record.json");
     auto reason = rebuildReason(stan, source, CompileOptions.init, recordFile);

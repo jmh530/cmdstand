@@ -129,6 +129,26 @@ Run the example from `examples/bernoulli` with `dub run`. The model compiles onc
 
 For direct control, use `writeStanJson(path, data)` and `runSample(executable, JsonFile(path), outputParent, options)`. The latter retains per-chain CSV, configuration, stdout and stderr below a unique run directory. The convenience API accepts the same `JsonFile`, a struct, string-keyed associative array, or named `JSONValue` object. Set `options.outputDir` to retain its artifacts. Otherwise it removes successful run files after parsing. Exceptions identify failed build or run directories for inspection and removal. Cooperative cancellation uses a `Cancellation` object in the options.
 
+### Reuse a build by source
+
+Set `CompileOptions.cacheDir` to a writable directory you control. On stock CmdStan 2.39.0 and 2.40.0, repeated calls with matching inputs can skip Make and the C++ compiler. Each returned model owns a private executable and a copy of the original build log. You can close one handle while using another.
+
+```d
+auto stan = CmdStan.discover();
+CompileOptions build;
+build.cacheDir = ".cmdstan-cache";
+auto first = stan.compile("bernoulli.stan", build);
+scope (exit) first.close();
+auto second = stan.compile("bernoulli.stan", build);
+scope (exit) second.close();
+first.close();
+auto fit = second.sample(data);
+```
+
+The cache keeps the latest eligible build for each installation and source path. A changed nested include, changed settings, or a missing or damaged artifact triggers compilation. Set `build.forceRebuild = true` to request a fresh build and replace the entry on success. A failed rebuild leaves the previous entry available. With an empty `cacheDir`, every call compiles fresh.
+
+Reuse is best effort. After changing native headers or libraries, rebuild CmdStan as needed and force a new model build. Use a trusted local filesystem because the cache contains executables. To reclaim space, remove the cache directory when no compile calls are active.
+
 ### Save a model for later sessions
 
 `save` creates a directory and returns the absolute path to the executable inside it. Choose a new directory outside the temporary build. Keep the returned path for the next session.

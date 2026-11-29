@@ -1,9 +1,11 @@
 """Probe CmdStan build reuse with GNU Make, a C++ compiler and LDC."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -78,6 +80,37 @@ def probe_stage_paths(root, work, stanc, original):
     assert stable_headers[0] == stable_headers[1]
 
 
+def probe_concurrent_cache(root, work, driver):
+    # Wrap the stock tool names on PATH. Keep the same environment for every
+    # caller because the build record fingerprints it.
+    tools = work / "tools"
+    tools.mkdir()
+    trace = work / "calls"
+    compiler = "clang++" if sys.platform == "darwin" else "g++"
+    for name in ("make", compiler):
+        program = shutil.which(name)
+        assert program, f"Missing {name}"
+        wrapper = tools / name
+        wrapper.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "{name} $*" >> {shlex.quote(str(trace))}\n'
+            f'exec {shlex.quote(program)} "$@"\n')
+        wrapper.chmod(0o700)
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+
+    def sample(caller):
+        run([driver, root, work / "probe.stan", work / caller, "2", work / "cache"], work, env=env)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(sample, ("first", "second")))
+    calls = trace.read_text().splitlines()
+    assert sum(line.startswith("make -f makefile -f ") for line in calls) == 1, calls
+    assert any(line.startswith(compiler + " ") for line in calls), calls
+    trace.write_text("")
+    sample("third")
+    assert trace.read_text() == "", "Cache hit invoked Make or C++"
+    print("PASS: two concurrent callers shared one build; later hit sampled without Make or C++", flush=True)
+
+
 def probe_make_settings(root, work):
     windows = os.name == "nt"
     # Exercise the stock build rules with a private make/local. Only inspect
@@ -150,6 +183,8 @@ if __name__ == "__main__":
             probe_make_settings(root, work)
             original = probe_model(root, work, driver, stanc)
             probe_stage_paths(root, work, stanc, original)
+            if os.name == "posix":
+                probe_concurrent_cache(root, work, driver)
             print("PASS: nested include, saved executable, staged path, threaded main, Make settings,"
                   " compiler search path; stanc SHA-256", hashlib.sha256(stanc.read_bytes()).hexdigest(),
                   flush=True)
