@@ -2,15 +2,16 @@
 module cmdstan.installation;
 
 import cmdstan.internal.workspace;
+import cmdstan.internal.buildrecord : buildRecordMakefile, prepareSource, writeBuildRecord;
 import cmdstan.csv : SummaryTable, readSummaryCsv;
 import cmdstan.model : CompiledModel;
 import cmdstan.sampling : tail;
 import std.algorithm : canFind, startsWith, endsWith;
-import std.array : join, split;
+import std.array : split;
 import std.conv : to;
 import std.exception : basicExceptionCtors, enforce;
 import std.file;
-import std.path : absolutePath, baseName, buildPath, dirName, expandTilde, extension;
+import std.path : absolutePath, baseName, buildPath, expandTilde, extension;
 import std.process : Config, ProcessException, environment, execute, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.string : splitLines, strip;
@@ -102,7 +103,6 @@ struct CmdStan
     {
         import std.digest.sha : sha256Of;
         import std.digest : toHexString;
-        import std.json : parseJSON;
         source = fullPath(source);
         enforce!CompilationException(exists(source) && isFile(source) && extension(source) == ".stan",
                                      "Expected a Stan source file: " ~ source);
@@ -115,38 +115,11 @@ struct CmdStan
                     enforce!CompilationException(c >= 32 && !" \t#$%&'()*;<>?[]^`{|}!\"".canFind(c),
                         "GNU Make requires a compatible installation and staging path: " ~ p);
             auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
-            auto infoPath = buildPath(directory, "model-info.json");
-            string[] paths = ["."];
-            foreach (path; options.includePaths)
-            {
-                enforce!CompilationException(path.length, "Empty Stan include directory");
-                // Let the filesystem resolve .. after following directory symlinks.
-                auto resolved = absolutePath(path);
-                enforce!CompilationException(exists(resolved) && isDir(resolved) && !resolved.canFind(','),
-                    "Expected a Stan include directory with no comma in its path: " ~ resolved);
-                paths ~= resolved;
-            }
-            auto includeFlag = "--include-paths=" ~ paths.join(",");
-            void runStanc(string[] flags, string destination)
-            {
-                auto output = File(destination, "wb");
-                auto err = File(log, "ab");
-                auto status = wait(spawnProcess([stanc] ~ flags ~ [includeFlag, source],
-                    stdin, output, err, null, Config.none, dirName(source)));
-                enforce!CompilationException(status == 0, "stanc exited with code " ~ status.to!string);
-            }
-            runStanc(["--info"], infoPath);
-            auto info = parseJSON(readText(infoPath));
-            auto stem = modelStem(baseName(source)[0 .. $ - ".stan".length]);
-            auto staged = buildPath(directory, stem ~ ".stan");
-            if ("included_files" in info.object && info["included_files"].array.length)
-                runStanc(["--auto-format", "--canonicalize=includes"], staged);
-            else
-                copy(source, staged);
+            auto prepared = prepareSource(stanc, source, directory, log, options);
             version (Windows) string make = "mingw32-make";
             else string make = "make";
             if (options.make.length) make = options.make;
-            auto target = buildPath(directory, stem ~ suffix);
+            auto target = buildPath(directory, prepared.stem ~ suffix);
             // Upstream Make may update shared installation objects even for a fresh target.
             synchronized
             {
@@ -159,20 +132,22 @@ struct CmdStan
                 version (Windows) makeTarget = target.replace("\\", "/");
                 string[] command = [make];
                 if (options.enableThreads) command ~= "STAN_THREADS=true";
-                if (options.warnPedantic)
-                {
-                    // Read this after CmdStan's makefile so installation flags are preserved.
-                    auto flags = buildPath(directory, "pedantic.mk");
-                    std.file.write(flags, "ifeq ($(filter --warn-pedantic,$(STANCFLAGS)),)\n" ~
-                        "override STANCFLAGS += --warn-pedantic\nendif\n");
-                    version (Windows) flags = flags.replace("\\", "/");
-                    command ~= ["-f", "makefile", "-f", flags];
-                }
+                // Read the record fragment after CmdStan and its make/local settings.
+                auto fragment = buildPath(directory, "build-record.mk");
+                write(fragment, buildRecordMakefile(options.warnPedantic));
+                version (Windows) fragment = fragment.replace("\\", "/");
+                auto makefile = "makefile";
+                // Ordinary builds previously used GNU Make's default search order.
+                // Pedantic builds explicitly selected CmdStan's makefile.
+                if (!options.warnPedantic && exists(buildPath(root, "GNUmakefile")))
+                    makefile = "GNUmakefile";
+                command ~= ["-f", makefile, "-f", fragment];
                 auto status = wait(spawnProcess(command ~ makeTarget, stdin, output, output, null,
                                                 Config.none, root));
                 enforce!CompilationException(status == 0 && exists(target),
                                               "GNU Make failed (exit " ~ status.to!string ~ ")");
             }
+            writeBuildRecord(directory, prepared, root, release, make, options, log);
             return new CompiledModel(directory, target, source, root, release, log);
         }
         catch (Exception e)
@@ -446,26 +421,4 @@ unittest
         write(path, saved ~ setting ~ "lp__,x\n1,2\n");
         assert(chainCsvInputs!SummaryException([path]) == [path]);
     }
-}
-
-private string modelStem(string name)
-{
-    import std.ascii : isAlpha, isAlphaNum;
-    import std.digest : toHexString;
-    import std.digest.sha : sha256Of;
-    bool valid = name.length && isAlpha(name[0]);
-    foreach (c; name) valid = valid && (isAlphaNum(c) || c == '_');
-    if (valid) return name;
-
-    // Keep non-identifier filenames recognizable and distinguish e.g. "a-b" and "a b".
-    string stem = "m_";
-    foreach (c; name[0 .. (name.length > 160 ? 160 : name.length)])
-        stem ~= isAlphaNum(c) ? c : '_';
-    return stem ~ "_" ~ name.sha256Of.toHexString[0 .. 12].idup;
-}
-
-unittest
-{
-    assert(modelStem("bernoulli") == "bernoulli");
-    assert(modelStem("a b") != modelStem("a-b"));
 }
