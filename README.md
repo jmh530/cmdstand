@@ -10,7 +10,7 @@ Use DUB with LDC 1.43.0 on Linux, macOS or Windows, or DMD 2.114.0 on Linux or W
 dub run --root=examples/bernoulli -- examples/bernoulli/bernoulli.stan
 ```
 
-The example compiles the included model, samples two chains and prints the first draw of the probability parameter from each chain. CmdStanD manages its intermediate files. To use the unpublished checkout in another DUB project, add `"cmdstand": {"path": "../cmdstand"}` to its `dependencies`, adjusting the path to the checkout. After registry publication, consumers can use `dub add cmdstand@~>0.1.0`. Select `cmdstand:mir` only for ndslice interoperability.
+The example compiles the included model, samples two chains and prints the first draw of the probability parameter from each chain. CmdStanD manages its intermediate files. To use the unpublished checkout in another DUB project, add `"cmdstand": {"path": "../cmdstand"}` to its `dependencies`, adjusting the path to the checkout. After registry publication, consumers can use `dub add cmdstand@0.1.0`. Select `cmdstand:mir` only for ndslice interoperability.
 
 For a hierarchical logistic regression with partial pooling, run `dub run --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan`. It tunes adaptation, reports per-chain divergences and maximum-depth hits, and calculates a probability difference by pairing two groups at each draw.
 

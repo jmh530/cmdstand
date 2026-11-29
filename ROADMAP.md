@@ -12,7 +12,13 @@ On Windows x86-64 with LDC 1.43.0 and DUB's release build, the existing benchmar
 
 Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 MiB/s and a 10.63 MiB peak working set. Values are medians of three measured runs after a warmup. Model compilation was also active on the host. Use these as observational baselines, and repeat under matched load before drawing performance conclusions.
 
-## Remaining release work
+## Candidate status
+
+The local integration branch is `codex/release-candidate`. Keep the focused workstream commits independently reviewable. As of 2026-11-29 the candidate includes sampler controls and progress, fit-level variables and diagnostics, optimization, ADVI, Pathfinder, standalone Laplace, model information, the opt-in installer, and optional Mir input. The hierarchical logistic, Mir linear regression, and four-method Bernoulli examples have run against actual CmdStan. The baseline performance figures above predate these changes.
+
+The release validation still needs the integrated generated-quantities workflow, the filesystem-path reliability correction, clean consumer checks, final cross-platform CI on the exact proposed revision, and the maintainer's naming decision. A passing test on a component branch records evidence for that component. Recheck the combined checkout after integration.
+
+## Release workstreams and verification criteria
 
 Each item calls for independent review and tests against the relevant CmdStan versions before it is marked complete.
 

@@ -62,6 +62,12 @@ Before launching the tool on multiple chains, CmdStanD checks the identity of ea
 
 `CmdStan.diagnose` uses the same chain file checks and returns the installed tool's text report. CmdStan 2.39.0 and 2.40.0 exit successfully even when they report divergences or poor mixing. A nonzero exit raises `DiagnoseException` with the captured output. Both versions can also skip an unreadable file and exit successfully when another file opens. The wrapper treats that upstream message as a failure so the report covers every requested chain.
 
+## Inference results
+
+Optimization and approximate inference share process execution, typed run options, numerical column storage and file cleanup. Each reader checks its own method and row semantics. An optimizer's final estimate can be used as a Laplace mode. ADVI stores its first estimate separately from the sample. Pathfinder paths are identified by their reported IDs, and importance resampling can select a draw more than once. Numerical result objects own their decoded values independently of retained files.
+
+For sampling, a fit-level variable owns descriptors pointing into the per-chain buffers. Its leading axes are chain and saved iteration. Concatenating one scalar trace across chains is an explicit copy. Per-chain HMC diagnostics exclude warmup, and aggregate counts require the corresponding statistics to be available from every chain.
+
 ## Upstream evidence
 
 - [CmdStan 2.40.0 build rules](https://github.com/stan-dev/cmdstan/blob/v2.40.0/make/program) and [upstream multi-chain tests](https://github.com/stan-dev/cmdstan/blob/v2.40.0/src/test/interface/multi_chain_test.cpp) define the actual process contract. Inspected 2.39.0, 2.40.0 and development revision 11c2e3d1.
