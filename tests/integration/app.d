@@ -597,7 +597,7 @@ private void checkSamplerControls(CompiledModel model, JsonFile data, string roo
     o.hmc.metric = Metric.dense;
     o.hmc.adapt.saveMetric = true;
     assertThrown!SamplingException(model.sample(data, o));
-    o.outputDir = root;
+    o.outputDir = buildPath(root, "retained, with metrics");
     auto fit = model.sample(data, o);
     assert(fit.chainCount == 2);
     JsonFile[] metrics;
