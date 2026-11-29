@@ -42,4 +42,25 @@ auto simulated = model.sample(data, predictive);
 
 Fixed-parameter sampling initializes the parameters once and evaluates generated quantities repeatedly. A generated-quantities block using an RNG can produce different output on each iteration. CmdStan skips warmup and adaptation for this sampler. The warmup view is empty, including when importing an upstream CSV that records a positive configured warmup count.
 
+## Follow a running model
+
+Set a refresh interval and a callback to follow CmdStan's progress while `sample` or `runSample` is running. The callback receives the chain ID, observed process elapsed time and either a state change or fresh bytes from stdout or stderr. Use a console callback to display output, or update a progress display in your application.
+
+```d
+import core.time : minutes;
+import std.stdio : stderr, stdout;
+
+options.refresh = 50;
+options.timeout = 20.minutes;
+options.onProgress = (event) {
+    if (event.source == SampleMessage.stdout)
+        stdout.write(event.text);
+    else if (event.source == SampleMessage.stderr)
+        stderr.write(event.text);
+};
+auto fit = model.sample(data, options);
+```
+
+Each process writes directly to its own log files. The supervisor reads new bytes from those files and invokes the callback serially. Each stream supplies raw bytes in order. A chunk may split a line or a multibyte character. A callback must return promptly so the supervisor can continue polling. A callback exception, cancellation, timeout or child failure stops and reaps other running chains. On failure, read the terminal states from `SamplingException.chains`, including children stopped during cleanup and chains still queued. The exception also gives the run directory and the command, exit code and log paths of each launched process. A timeout covers the complete run, including queued chains. Retain `outputDir` to inspect every chain's log after a successful high-level run.
+
 The supported command forms and metric files follow the tagged [CmdStan argument definitions](https://github.com/stan-dev/cmdstan/tree/v2.40.0/src/cmdstan/arguments) and [metric integration tests](https://github.com/stan-dev/cmdstan/blob/v2.39.0/src/test/interface/save_metric_json_test.cpp). Per-chain settings and option validation were compared with [CmdStanPy 1.3.2](https://github.com/stan-dev/cmdstanpy/blob/v1.3.2/test/test_cmdstan_args.py) and [CmdStanR 0.9.0](https://github.com/stan-dev/cmdstanr/blob/v0.9.0/R/args.R).
