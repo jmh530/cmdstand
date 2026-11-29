@@ -422,6 +422,57 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     return hit; // Sample this private copy after the original and replacement have closed.
 }
 
+private void checkOptimization(CompiledModel model, JsonFile data, string root)
+{
+    import std.math : isClose;
+    foreach (algorithm; [Optimizer.lbfgs, Optimizer.bfgs, Optimizer.newton])
+    {
+        OptimizeOptions o;
+        o.algorithm = algorithm;
+        o.run.initRadius = 0.0;
+        o.run.seed = 12345u;
+        o.saveIterations = true;
+        if (algorithm == Optimizer.newton) o.iterations = 1;
+        auto result = model.optimize(data, o);
+        assert(result.algorithm == algorithm && !result.jacobian);
+        assert(!result.artifacts.directory.length && result.iterations.rowCount > 1);
+        if (algorithm == Optimizer.newton)
+            assert(!result.converged && result.terminationCode == 40);
+        else assert(result.converged && isClose(result.estimate("theta"), 0.2, 1e-4, 1e-5));
+    }
+    OptimizeOptions adjusted;
+    adjusted.jacobian = true;
+    auto files = runOptimize(model.executable, data, root, adjusted);
+    auto result = readOptimization(files.csv);
+    assert(result.jacobian && result.iterations.rowCount == 1);
+    assert(isClose(result.estimate("theta"), 0.25, 1e-4, 1e-5));
+}
+
+private void checkVariational(CompiledModel model, JsonFile data, string root, string comparison)
+{
+    foreach (algorithm; [VariationalAlgorithm.meanfield, VariationalAlgorithm.fullrank])
+    {
+        VariationalOptions o;
+        o.algorithm = algorithm;
+        o.adapt = true;
+        o.run.seed = 12345u;
+        o.run.initRadius = 0.0;
+        o.iterations = 50;
+        o.evalElbo = 10;
+        o.outputSamples = 7;
+        o.run.outputDir = buildPath(comparison.length ? comparison : root, algorithm.to!string);
+        auto fit = model.variational(data, o);
+        assert(fit.algorithm == algorithm && fit.estimate.rowCount == 1 && fit.draws.rowCount == 7);
+        assert(fit.termination != VariationalTermination.unknown);
+        if (comparison.length)
+        {
+            auto decoded = File(buildPath(o.run.outputDir, "theta.csv"), "w");
+            decoded.writefln("%.17g", fit.estimate.column("theta")[0]);
+            foreach (value; fit.draws.column("theta")) decoded.writefln("%.17g", value);
+        }
+    }
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -477,6 +528,8 @@ void main(string[] args)
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
+    checkOptimization(model, input, root);
+    checkVariational(model, input, root, args.length == 3 ? absolutePath(args[2]) : null);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
 

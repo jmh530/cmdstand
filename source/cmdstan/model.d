@@ -13,6 +13,11 @@ final class CompiledModel
 {
     private string directory;
     private bool closed;
+    package(cmdstan) string executableForRun() const
+    {
+        enforce(!closed, "Compiled model is closed");
+        return executable;
+    }
     /// For reopened executables, the source, installation and version are unknown (empty).
     immutable string executable, sourcePath, installationPath, cmdstanVersion;
     /// Absolute path to the compiler and Make log until close. Empty for reopened executables.

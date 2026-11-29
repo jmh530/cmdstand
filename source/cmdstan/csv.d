@@ -164,49 +164,7 @@ struct ChainDraws
 
     private DrawView view(string name, const(double)[] buffer, size_t count) const @safe
     {
-        enforce!CsvException(name.length && name.indexOf('.') < 0 && name.indexOf(':') < 0,
-                             "Expected a base variable name: " ~ name);
-        auto prefix = name ~ ".";
-        size_t first = names.length, width;
-        foreach (i, label; names)
-        {
-            if (label != name && !label.startsWith(prefix)) continue;
-            if (!width) first = i;
-            enforce!CsvException(i == first + width, "Noncontiguous columns for " ~ name);
-            ++width;
-        }
-        enforce!CsvException(width, "Unknown CSV variable " ~ name);
-
-        // In canonical order the last label contains the extents. Check the
-        // observed width before using those extents in any stride arithmetic.
-        auto suffix = names[first + width - 1][name.length .. $];
-        size_t[] shape = [count];
-        size_t remaining = width;
-        while (suffix.length)
-        {
-            auto extent = readIndex(suffix);
-            enforce!CsvException(remaining % extent == 0, "Incomplete variable layout for " ~ name);
-            remaining /= extent;
-            shape ~= extent;
-        }
-        enforce!CsvException(remaining == 1, "Incomplete variable layout for " ~ name);
-        foreach (i, label; names[first .. first + width])
-        {
-            suffix = label[name.length .. $];
-            size_t ordinal = i;
-            foreach (extent; shape[1 .. $])
-            {
-                enforce!CsvException(readIndex(suffix) == 1 + ordinal % extent,
-                                     "Unexpected CSV column " ~ label);
-                ordinal /= extent;
-            }
-            enforce!CsvException(!suffix.length, "Unexpected CSV column " ~ label);
-        }
-        auto strides = new size_t[shape.length];
-        strides[0] = 1;
-        foreach (i; 1 .. shape.length)
-            strides[i] = strides[i - 1] * shape[i - 1];
-        return DrawView(shape, strides, buffer[first * count .. (first + width) * count]);
+        return denseView(names, name, buffer, count);
     }
 
     private const(double)[] values(string name, const(double)[] buffer, size_t count) const @safe
@@ -215,6 +173,53 @@ struct ChainDraws
         enforce!CsvException(index !is null, "Unknown CmdStan column " ~ name);
         return buffer[*index * count .. (*index + 1) * count];
     }
+}
+
+private DrawView denseView(const(string)[] names, string name, const(double)[] buffer, size_t count) @safe
+{
+    enforce!CsvException(name.length && name.indexOf('.') < 0 && name.indexOf(':') < 0,
+                         "Expected a base variable name: " ~ name);
+    auto prefix = name ~ ".";
+    size_t first = names.length, width;
+    foreach (i, label; names)
+    {
+        if (label != name && !label.startsWith(prefix)) continue;
+        if (!width) first = i;
+        enforce!CsvException(i == first + width, "Noncontiguous columns for " ~ name);
+        ++width;
+    }
+    enforce!CsvException(width, "Unknown CSV variable " ~ name);
+
+    // In canonical order the last label contains the extents. Check the
+    // observed width before using those extents in any stride arithmetic.
+    auto suffix = names[first + width - 1][name.length .. $];
+    size_t[] shape = [count];
+    size_t remaining = width;
+    while (suffix.length)
+    {
+        auto extent = readIndex(suffix);
+        enforce!CsvException(remaining % extent == 0, "Incomplete variable layout for " ~ name);
+        remaining /= extent;
+        shape ~= extent;
+    }
+    enforce!CsvException(remaining == 1, "Incomplete variable layout for " ~ name);
+    foreach (i, label; names[first .. first + width])
+    {
+        suffix = label[name.length .. $];
+        size_t ordinal = i;
+        foreach (extent; shape[1 .. $])
+        {
+            enforce!CsvException(readIndex(suffix) == 1 + ordinal % extent,
+                                 "Unexpected CSV column " ~ label);
+            ordinal /= extent;
+        }
+        enforce!CsvException(!suffix.length, "Unexpected CSV column " ~ label);
+    }
+    auto strides = new size_t[shape.length];
+    strides[0] = 1;
+    foreach (i; 1 .. shape.length)
+        strides[i] = strides[i - 1] * shape[i - 1];
+    return DrawView(shape, strides, buffer[first * count .. (first + width) * count]);
 }
 
 // Consume one canonical, positive decimal index, including its leading dot.
@@ -514,6 +519,136 @@ else version (Posix)
     private extern(C) double strtod_l(const(char)*, char**, NumericLocale);
     private alias parseDecimal = strtod_l;
     private NumericLocale numericLocale() { return newlocale(LC_NUMERIC_MASK, "C", null); }
+}
+
+/// Owned numeric rows from an inference method, in original CSV column order.
+struct MethodTable
+{
+    private string[] labels;
+    private size_t[string] indices;
+    private double[] values;
+    private size_t rows;
+
+    /// Returns: Number of method-specific rows represented by this table.
+    @property size_t rowCount() const @safe pure nothrow { return rows; }
+
+    /// Returns: Scalar CSV labels, including any method-specific diagnostics.
+    @property const(string)[] columnNames() const @safe pure nothrow { return labels; }
+
+    /++ Params:
+            name = Exact CSV column label.
+        Returns: Read-only contiguous column sharing this table's storage.
+        Throws: CsvException for an unknown label.
+    +/
+    const(double)[] column(string name) const @safe
+    {
+        auto index = name in indices;
+        enforce!CsvException(index !is null, "Unknown CmdStan column " ~ name);
+        return values[*index * rows .. (*index + 1) * rows];
+    }
+
+    /++ Params:
+            name = Base name of a scalar or dense indexed variable.
+        Returns: Read-only view with row as its first axis, followed by Stan dimensions.
+        Throws: CsvException for an unknown name or unsupported column layout.
+    +/
+    DrawView variable(string name) const @safe
+    {
+        return denseView(labels, name, values, rows);
+    }
+}
+
+package(cmdstan) struct MethodCsv
+{
+    MethodTable table;
+    // ADVI writes one transformed variational location before its draws.
+    MethodTable estimate;
+    string[string] settings;
+    string[] comments;
+}
+
+package(cmdstan) MethodCsv readMethodCsv(string path, string method)
+{
+    auto file = File(path, "rb");
+    auto locale = numericLocale();
+    enforce!CsvException(locale !is null, "Could not create C numeric locale");
+    scope (exit) freeLocale(locale);
+    MethodCsv result;
+    auto table = &result.table;
+    bool header;
+    size_t count;
+    foreach (raw; file.byLine())
+    {
+        auto line = raw.strip;
+        if (!line.length) continue;
+        if (line[0] == '#')
+        {
+            auto comment = line[1 .. $].strip.idup;
+            result.comments ~= comment;
+            auto eq = comment.indexOf('=');
+            if (!header && eq >= 0)
+            {
+                auto value = comment[eq + 1 .. $].strip;
+                if (value.endsWith("(Default)"))
+                    value = value[0 .. $ - "(Default)".length].strip;
+                result.settings[comment[0 .. eq].strip] = value;
+            }
+            continue;
+        }
+        if (header) { ++count; continue; }
+        header = true;
+        table.labels = line.idup.split(",");
+        foreach (i, ref label; table.labels)
+        {
+            label = label.strip;
+            enforce!CsvException(label.length && label !in table.indices, path ~ ": invalid column " ~ label);
+            table.indices[label] = i;
+        }
+    }
+    enforce!CsvException(header && result.settings.get("method", "") == method,
+                         path ~ ": expected " ~ method ~ " output");
+    bool advi = method == "variational";
+    if (advi)
+    {
+        enforce!CsvException(count > 0, path ~ ": missing variational estimate");
+        result.estimate = *table;
+        result.estimate.rows = 1;
+        result.estimate.values.length = table.labels.length;
+    }
+    table.rows = count - (advi ? 1 : 0);
+    enforce!CsvException(table.rows <= file.size / table.labels.length &&
+                         table.rows <= size_t.max / double.sizeof / table.labels.length,
+                         path ~ ": output too large");
+    table.values.length = table.rows * table.labels.length;
+    file.rewind();
+    header = false;
+    size_t row, lineNumber;
+    foreach (raw; file.byLine())
+    {
+        ++lineNumber;
+        auto line = raw.strip;
+        if (!line.length || line[0] == '#') continue;
+        if (!header) { header = true; continue; }
+        enforce!CsvException(row < count, path ~ ": extra row");
+        size_t col;
+        foreach (field; line.splitter(','))
+        {
+            enforce!CsvException(col < table.labels.length, path ~ ": extra column");
+            double value;
+            try { value = parseCell(field.strip, locale); }
+            catch (Exception)
+            {
+                throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid " ~ table.labels[col]);
+            }
+            if (advi && row == 0) result.estimate.values[col] = value;
+            else table.values[col * table.rows + (row - (advi ? 1 : 0))] = value;
+            ++col;
+        }
+        enforce!CsvException(col == table.labels.length, path ~ ": missing column");
+        ++row;
+    }
+    enforce!CsvException(row == count, path ~ ": incomplete file");
+    return result;
 }
 
 /// Numeric stansummary output in upstream row and column order.

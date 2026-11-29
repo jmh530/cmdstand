@@ -260,6 +260,35 @@ auto stan = CmdStan.discover();
 write(stan.diagnose("runs/chain-1/draws.csv", "runs/chain-2/draws.csv"));
 ```
 
+## Optimize a model
+
+Use `model.optimize` to find a mode. The default L-BFGS objective uses the constrained density; setting `jacobian` to true includes the change of variables to the unconstrained scale. Each row represents an optimizer estimate. With `saveIterations` enabled, `estimate` always reads the final row.
+
+```d
+OptimizeOptions opt;
+opt.algorithm = Optimizer.lbfgs;
+opt.saveIterations = true;
+opt.run.initRadius = 0.0;
+auto mode = model.optimize(data, opt);
+double theta = mode.estimate("theta");
+auto history = mode.iterations.column("theta");
+```
+
+Check `mode.converged` before using the estimate. CmdStan returns a final row even when the optimizer reaches its iteration limit (termination code 40). Set `opt.run.outputDir` to keep the CSV and logs. Alternatively, `runOptimize` operates on a compiled executable and JSON file, and `readOptimization` imports an existing optimize-method CSV.
+
+## Variational inference
+
+Use `model.variational(data, options)` with `VariationalOptions` to fit a mean-field or full-rank approximation. The `estimate` table has one row evaluated at the fitted location on the unconstrained scale and transformed by the model. The `draws` table contains only generated approximate posterior draws. Set `options.run.outputDir` before fitting to retain the progress log. If `fit.termination` is `VariationalTermination.iterationLimit`, inspect that log before using the approximation.
+
+```d
+VariationalOptions opt;
+opt.algorithm = VariationalAlgorithm.fullrank;
+opt.outputSamples = 500;
+opt.run.seed = 12345u;
+auto approximation = model.variational(data, opt);
+auto theta = approximation.draws.column("theta");
+```
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.
