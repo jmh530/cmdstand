@@ -546,6 +546,17 @@ void main(string[] args)
     assert(!transient.artifacts.directory.length);
     o.outputDir = args.length == 3 ? absolutePath(args[2]) : root;
     auto fit = model.sample(input, o);
+    auto diagnostics = fit.samplerDiagnostics();
+    assert(diagnostics.chains.length == 2 && !diagnostics.totalDivergences.isNull);
+    if (args.length == 3)
+    {
+        auto refFile = File(buildPath(o.outputDir, "sampler-diagnostics.csv"), "w");
+        refFile.writeln("chain,divergences,max_depth_hits,mean_acceptance,mean_stepsize,mean_leapfrog,mean_energy,ebfmi");
+        foreach (d; diagnostics.chains)
+            refFile.writefln("%d,%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g", d.chainId,
+                d.divergences.get, d.maxDepthHits.get, d.meanAcceptance.get, d.meanStepSize.get,
+                d.meanLeapfrogSteps.get, d.meanEnergy.get, d.eBfmi.get);
+    }
     auto stem = stripExtension(baseName(model.executable));
     assert(fit.chain(0).comments.canFind("model = " ~ stem ~ "_model"));
     assert(stem != "fixed_draws");
@@ -625,6 +636,11 @@ void main(string[] args)
             assert(m.series(i, j) is fixedChain.column("m." ~ (i + 1).to!string ~ "." ~ (j + 1).to!string));
         }
     }
+    auto fixedFit = readSampleFit(fixedCsv);
+    auto allMatrices = fixedFit.variable("A");
+    assert(allMatrices.shape == [1, 2, 2, 3, 4]);
+    if (args.length == 3)
+        copy(fixedCsv, buildPath(o.outputDir, "fixed-draws.csv"));
     auto a = fixedChain.variable("A");
     auto warmA = fixedChain.warmupVariable("A");
     auto n = fixedChain.sampleCount;
@@ -639,6 +655,7 @@ void main(string[] args)
                 assert(trace is fixedChain.column(label));
                 auto expected = 100 * (g + 1) + 10 * (r + 1) + c + 1;
                 assert(trace == [expected, expected]);
+                assert(allMatrices.combinedSeries(g, r, c) == trace);
                 assert(warmA.series(g, r, c).length == 0);
             }
     auto files = runSample(model.executable, input, root, o);
