@@ -214,7 +214,7 @@ private void validate(string exe, JsonFile data, SampleOptions o)
     validateHmc(o.sampler, o.hmc, o.chains, o.warmup);
 }
 
-private string[] command(string exe, string data, string csv, SampleOptions o, uint id, uint seed,
+private string[] command(string exe, string data, SampleOptions o, uint id, uint seed,
                          string[] paths, size_t index)
 {
     auto args = [exe, "sample", "num_samples=" ~ o.samples.to!string,
@@ -226,7 +226,8 @@ private string[] command(string exe, string data, string csv, SampleOptions o, u
     if (!o.initRadius.isNull) args ~= "init=" ~ realArg(o.initRadius.get);
     if (o.threadsPerChain > 1) args ~= "num_threads=" ~ o.threadsPerChain.to!string;
     if (paths.length) args ~= "init=" ~ paths[paths.length == 1 ? 0 : index];
-    return args ~ ["output", "file=" ~ csv, "sig_figs=" ~ o.sigFigs.to!string,
+    // CmdStan splits output names at commas. Each child already runs in its chain directory.
+    return args ~ ["output", "file=draws.csv", "sig_figs=" ~ o.sigFigs.to!string,
                    "refresh=" ~ o.refresh.to!string, "save_cmdstan_config=1"];
 }
 
@@ -310,7 +311,7 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
                 c.csv = buildPath(cwd, "draws.csv");
                 c.stdoutLog = buildPath(cwd, "stdout.log");
                 c.stderrLog = buildPath(cwd, "stderr.log");
-                c.argv = command(exe, data, c.csv, o, c.id, run.seed, paths, next);
+                c.argv = command(exe, data, o, c.id, run.seed, paths, next);
                 if (o.hmc.adapt.saveMetric) c.metricFile = buildPath(cwd, "draws_metric.json");
                 auto outFile = File(c.stdoutLog, "wb");
                 auto errFile = File(c.stderrLog, "wb");
