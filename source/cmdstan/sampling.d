@@ -19,6 +19,8 @@ import std.stdio : File, stdin;
 import std.traits : isArray, Unqual;
 import std.typecons : Nullable;
 
+/// Sampling configuration, execution or fit-validation failure. Process failures also
+/// carry the final states and artifact paths of the requested chains.
 class SamplingException : Exception
 {
     /// Requested chains in launch order, including those still queued on failure.
@@ -30,7 +32,7 @@ class SamplingException : Exception
 final class Cancellation
 {
     private shared bool requested;
-    /// Returns: Marks this token cancelled for all current and future calls.
+    /// Request cancellation for all current and future runs using this token.
     void cancel() @safe nothrow { requested.atomicStore(true); }
     /// Returns: Whether cancellation has been requested.
     @property bool cancelled() @safe nothrow { return requested.atomicLoad; }
@@ -39,11 +41,20 @@ final class Cancellation
 /// Settings shared by file-oriented and in-memory sampling.
 struct SampleOptions
 {
+    /// Number of independent chain processes and maximum number running concurrently.
     uint chains = 1, parallelChains = 1;
+    /// Requested warmup and sampling iterations per chain before thinning, and
+    /// the interval between saved draws. Fixed-parameter sampling has no warmup.
     uint warmup = 1_000, samples = 1_000, thin = 1;
-    uint seed; /// Zero selects one random positive seed for the run.
-    bool saveWarmup, zeroInit;
-    string outputDir; /// Optional parent for persistent high-level runs.
+    /// Common CmdStan seed. Zero selects one random positive seed for the run.
+    uint seed;
+    /// Retain warmup draws separately from sampling draws. Defaults to false.
+    bool saveWarmup;
+    /// Initialize on the unconstrained scale at zero. Exclusive with initial values or initRadius.
+    bool zeroInit;
+    /// Parent for retained run files in model.sample. Empty selects transient output.
+    string outputDir;
+    /// Optional shared token. Requesting cancellation stops active chain processes.
     Cancellation cancellation;
     /// Maximum threads per chain process, from 1 (default) to int.max.
     /// Values above one require a model compiled with Stan thread support.
@@ -70,6 +81,7 @@ struct SampleOptions
     void delegate(SampleProgress) onProgress;
 }
 
+/// Lifecycle of one requested chain. A queued chain has never started.
 enum ChainState { queued, running, succeeded, failed, cancelled }
 
 /// Source of a progress notification.
@@ -81,20 +93,30 @@ enum SampleMessage { state, stdout, stderr }
 /// exception contains the authoritative final states, including queued siblings.
 struct SampleProgress
 {
+    /// CmdStan ID of the chain that produced this event.
     uint chainId;
+    /// Observed chain state at notification time.
     ChainState state;
+    /// State change, stdout bytes or stderr bytes.
     SampleMessage source;
+    /// Newly read bytes for an output event. Empty for a state event.
     string text;
     /// Wall time since this chain was launched, including polling latency.
     Duration elapsed;
 }
 
+/// Execution state and file paths for one requested chain. A queued chain has no output paths.
 struct ChainRun
 {
+    /// CmdStan chain ID passed as id on the command line.
     uint id;
+    /// Final state after a run completes or fails.
     ChainState state;
+    /// Process exit status when a started chain has terminated. Inspect state first.
     int exitCode;
+    /// Paths to the chain's draws, informational output and error output.
     string csv, stdoutLog, stderrLog;
+    /// Executable followed by its arguments, in launch order.
     string[] argv;
     /// Adapted metric JSON when saveMetric is requested, otherwise empty.
     string metricFile;
@@ -103,10 +125,14 @@ struct ChainRun
     private MonoTime started;
 }
 
+/// Sampling process report for a retained run. The caller owns the directory and its files.
 struct SampleRun
 {
+    /// Unique run directory inside the chosen output parent.
     string directory;
+    /// Actual seed passed to CmdStan for all chains.
     uint seed;
+    /// Chain reports in requested launch order.
     ChainRun[] chains;
 }
 
@@ -398,6 +424,9 @@ package string tail(string path)
     return cast(string) f.rawRead(new ubyte[cast(size_t)n]);
 }
 
+/// In-memory MCMC or fixed-parameter result, owning one numerical buffer per chain
+/// and phase. Use chain for per-chain access or fit.variable for views across chains.
+/// Draws remain usable after closing the model or removing the original CSV files.
 struct SampleFit
 {
     private ChainDraws[] draws;

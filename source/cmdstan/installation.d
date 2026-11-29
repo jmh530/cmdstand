@@ -22,6 +22,7 @@ import std.string : splitLines, strip;
 version (Windows) private enum suffix = ".exe";
 else private enum suffix = "";
 
+/// Incomplete installation, invalid location or unsuccessful CmdStan discovery.
 class InstallationException : Exception { mixin basicExceptionCtors; }
 
 package(cmdstan) string defaultInstallParent()
@@ -39,8 +40,11 @@ version (Windows) unittest
     // expandTilde leaves Windows inputs unchanged; use the actual user profile.
     assert(defaultInstallParent() == buildPath(environment["USERPROFILE"], ".cmdstan"));
 }
+/// Failure to produce or read a summary from the installation's stansummary executable.
 class SummaryException : Exception { mixin basicExceptionCtors; }
+/// Failure to obtain a complete report from the installation's diagnose executable.
 class DiagnoseException : Exception { mixin basicExceptionCtors; }
+/// Model build failure. Inspect the retained build directory and log when available.
 class CompilationException : Exception
 {
     /// Owned staging directory retained after a build attempt.

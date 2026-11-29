@@ -10,6 +10,7 @@ import std.range.primitives : put;
 import std.stdio : File;
 import std.traits;
 
+/// Value, shape or key that cannot be serialized as Stan data.
 class StanDataException : Exception
 {
     /// Inherit the standard exception constructors.

@@ -11,11 +11,13 @@ import std.exception : enforce;
 import std.math : isFinite;
 import std.typecons : Nullable;
 
+/// Algorithm used to locate a mode. L-BFGS is the default for OptimizeOptions.
 enum Optimizer { lbfgs, bfgs, newton }
 
 /// Model optimization settings. Empty numerical options use the installed CmdStan defaults.
 struct OptimizeOptions
 {
+    /// Shared execution settings including the seed, output directory, timeout and start callback.
     InferenceOptions run;
     Optimizer algorithm = Optimizer.lbfgs;
     /// Maximum number of optimizer iterations.

@@ -9,6 +9,7 @@ import std.stdio : File;
 import std.string : indexOf, strip;
 import std.typecons : Nullable;
 
+/// Invalid or unsupported CmdStan CSV content, column selection or draw coordinates.
 class CsvException : Exception
 {
     /// Inherit the standard exception constructors.
@@ -60,6 +61,7 @@ package(cmdstan) struct SampleLayout
 /// CmdStan's elapsed time in seconds for one chain. Missing phases are null.
 struct ChainTiming
 {
+    /// CmdStan-reported wall times in seconds. A missing timing comment yields null.
     Nullable!double warmupSeconds, samplingSeconds, totalSeconds;
 }
 

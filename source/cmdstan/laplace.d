@@ -16,6 +16,7 @@ import std.typecons : Nullable;
 /// Unset controls use CmdStan defaults, except that an optimizer supplies its Jacobian setting.
 struct LaplaceOptions
 {
+    /// Shared execution settings including the seed, output directory, timeout and start callback.
     InferenceOptions run;
     /// Positive number of approximate posterior draws.
     Nullable!int draws;
@@ -28,7 +29,9 @@ struct LaplaceOptions
 /// Owned approximate draws from one Gaussian approximation in unconstrained space.
 struct LaplaceResult
 {
+    /// One row per approximate draw. Includes the log_p__ and log_q__ columns.
     MethodTable draws;
+    /// Whether the recorded run included the Jacobian and evaluated the target log density.
     bool jacobian, calculateLp;
     /// Paths and command for a retained run. Empty when imported or transient.
     MethodRun artifacts;

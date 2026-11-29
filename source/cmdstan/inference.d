@@ -18,13 +18,17 @@ import std.typecons : Nullable;
 /// A completed invocation. Retained directories and their files belong to the caller.
 struct MethodRun
 {
+    /// Unique run directory, primary result CSV, standard output and standard error paths.
     string directory, csv, stdoutLog, stderrLog;
+    /// Exact executable and argument vector supplied to the operating system.
     string[] argv;
 }
 
 /// Failure to run or decode a method. Started runs are retained for inspection.
 class InferenceException : Exception
 {
+    /// Command and retained paths when execution was attempted. For input validation
+    /// errors raised before the command is prepared, the paths are empty.
     MethodRun run;
     mixin basicExceptionCtors;
 }

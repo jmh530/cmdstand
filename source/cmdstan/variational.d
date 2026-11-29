@@ -12,11 +12,13 @@ import std.math : isFinite;
 import std.stdio : File;
 import std.typecons : Nullable;
 
+/// Mean-field uses a diagonal Gaussian covariance. Full-rank fits a dense covariance.
 enum VariationalAlgorithm { meanfield, fullrank }
 
 /// ADVI configuration. Empty optional settings are supplied by CmdStan.
 struct VariationalOptions
 {
+    /// Shared execution settings including the seed, output directory, timeout and start callback.
     InferenceOptions run;
     VariationalAlgorithm algorithm = VariationalAlgorithm.meanfield;
     /// Maximum fitting iterations and number of approximate posterior draws.
@@ -35,13 +37,16 @@ struct VariationalOptions
 /// Status explicitly reported by CmdStan. CSV alone carries no termination criterion.
 enum VariationalTermination { unknown, converged, iterationLimit }
 
+/// Fitted variational location and approximate posterior draws in two owned tables.
 struct VariationalFit
 {
     /// Approximate posterior draws, excluding the separately reported location.
     MethodTable draws;
     /// Single output row at the unconstrained variational mean, transformed by the model.
     MethodTable estimate;
+    /// Recorded covariance parameterization of the fitted Gaussian.
     VariationalAlgorithm algorithm;
+    /// Completion reason reported in stdout. Unknown when only the CSV is available.
     VariationalTermination termination;
     /// Original configuration and ADVI annotations in CSV order.
     string[] comments;

@@ -9,6 +9,10 @@ import std.file : copy, exists, isFile, mkdir;
 import std.path : baseName, buildPath, dirName;
 import std.traits : isArray, isAssociativeArray, isSomeString;
 
+/// Open model executable, either built in a private directory or borrowed with open.
+/// Copies of the reference share one handle. Use scope(exit) model.close() after
+/// the last inference call. Closing the model leaves previously decoded results usable.
+/// Complete active operations before closing the handle.
 final class CompiledModel
 {
     private string directory;
@@ -197,8 +201,8 @@ final class CompiledModel
         return sampleData(executable, data, options, initial);
     }
 
-    /++ Returns: Closes the handle and releases any private build directory.
-            Borrowed and saved files remain caller-owned. Repeated calls are safe.
+    /++ Close the handle and release any private build directory.
+        Borrowed and saved files remain caller-owned. Repeated calls are safe.
         Throws: A filesystem exception when files cannot be removed.
     +/
     void close()

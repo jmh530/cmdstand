@@ -15,6 +15,7 @@ import std.typecons : Nullable;
 /// Unset controls delegate to CmdStan. The supported releases default to four paths.
 struct PathfinderOptions
 {
+    /// Shared execution settings including the seed, output directory, timeout and start callback.
     InferenceOptions run;
     /// Number of independent paths, approximate draws per path, PSIS draws from
     /// their mixture, and Monte Carlo samples used to estimate each ELBO.
@@ -45,9 +46,16 @@ struct PathfinderPath
 /// trajectories. Rows of the resampled output can repeat a draw.
 struct PathfinderResult
 {
+    /// Combined approximate draws. The path__ column identifies the originating path.
     MethodTable draws;
+    /// Requested number of paths and first recorded CmdStan path ID.
     uint numPaths, firstId;
-    bool resampled, calculateLp, savedSinglePaths;
+    /// True for importance-resampled multi-path output. Rows can repeat.
+    bool resampled;
+    /// Whether the run evaluated the target log density for approximate draws.
+    bool calculateLp;
+    /// Whether the run requested individual path output in addition to the primary CSV.
+    bool savedSinglePaths;
     /// Retained successful run; empty for imported or transient results.
     MethodRun artifacts;
 
