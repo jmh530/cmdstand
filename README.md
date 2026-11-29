@@ -274,9 +274,13 @@ auto history = mode.iterations.column("theta");
 
 Check `mode.converged` before using the estimate. CmdStan returns a final row even when the optimizer reaches its iteration limit (termination code 40). Set `opt.run.outputDir` to keep the CSV and logs. Alternatively, `runOptimize` operates on a compiled executable and JSON file, and `readOptimization` imports an existing optimize-method CSV.
 
-## Development
+## Approximate inference
 
 See the [Pathfinder guide](docs/pathfinder.md) for single-path and multi-path approximate inference, importance resampling and path-specific output.
+
+The [Laplace guide](docs/laplace.md) shows how to draw around a fitted mode, use a saved optimizer CSV and select a matching Jacobian setting.
+
+## Development
 
 - `dub test` runs fixture, discovery, and data tests.
 - `dub test :mir` runs the optional ndslice adapter tests from the repository root.

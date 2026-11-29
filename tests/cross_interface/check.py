@@ -18,3 +18,7 @@ for chain, path in enumerate(paths):
         parsed = np.array([[float(x) for x in row] for row in rows])
     np.testing.assert_array_equal(parsed, draws[:, chain, :])
 print(f"Matched {draws.shape} draws/chain/column array with CmdStanPy {cmdstanpy.__version__}")
+
+from check_approximations import check_approximations
+
+check_approximations(parent)

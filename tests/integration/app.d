@@ -410,7 +410,26 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     return hit; // Sample this private copy after the original and replacement have closed.
 }
 
-private void checkPathfinder(CompiledModel model, JsonFile data, string root)
+private void exportApproximation(string parent, string name, string csv, ref const MethodTable draws)
+{
+    import std.array : join;
+    if (!parent.length) return;
+    mkdirRecurse(parent);
+    copy(csv, buildPath(parent, name ~ "-raw.csv"));
+    auto file = File(buildPath(parent, name ~ "-parsed.csv"), "wb");
+    file.writeln(draws.columnNames.join(","));
+    foreach (i; 0 .. draws.rowCount)
+    {
+        foreach (j, label; draws.columnNames)
+        {
+            if (j) file.write(",");
+            file.writef("%.17g", draws.column(label)[i]);
+        }
+        file.writeln();
+    }
+}
+
+private void checkPathfinder(CompiledModel model, JsonFile data, string root, string comparison = null)
 {
     import std.exception : assertThrown;
     PathfinderOptions o;
@@ -425,6 +444,7 @@ private void checkPathfinder(CompiledModel model, JsonFile data, string root)
     o.run.outputDir = root;
     o.saveSinglePaths = true;
     auto multi = model.pathfinder(data, o);
+    exportApproximation(comparison, "pathfinder", multi.artifacts.csv, multi.draws);
     assert(multi.resampled && multi.draws.rowCount == 7);
     auto first = multi.savedPath(0);
     assert(readPathfinderPath(first.csv).rowCount == 30 && exists(first.diagnostics));
@@ -440,6 +460,51 @@ private void checkPathfinder(CompiledModel model, JsonFile data, string root)
     foreach (id; partial.draws.column("path__")) assert(id == 2);
     assertThrown!CsvException(readPathfinderPath(partial.savedPath(0).csv));
     assert(readPathfinderPath(partial.savedPath(1).csv).rowCount == 30);
+}
+
+private void checkLaplace(CompiledModel model, JsonFile data, string root, string comparison = null)
+{
+    import std.exception : assertThrown;
+    import std.math : isNaN;
+    OptimizeOptions optim;
+    optim.jacobian = true;
+    optim.saveIterations = true;
+    optim.run.initRadius = 0;
+    optim.run.seed = 543;
+    auto mode = model.optimize(data, optim);
+    assert(mode.iterations.rowCount > 1 && !mode.artifacts.directory.length);
+    assert(mode.iterations.column("theta")[0] != mode.estimate("theta"));
+    LaplaceOptions options;
+    options.draws = 20;
+    options.run.seed = 765;
+    immutable immutableData = JsonFile(data.path);
+    // Transfer the newly parsed table to an immutable owner for this overload check.
+    immutable immutableMode = cast(immutable) model.optimize(immutableData, optim);
+    auto fromFit = model.laplace(immutableData, immutableMode, options);
+    assert(fromFit.jacobian && fromFit.calculateLp && fromFit.draws.rowCount == 20);
+    assert(!fromFit.artifacts.directory.length);
+    auto fromJson = model.laplace(data, ["theta": mode.estimate("theta")], options);
+    foreach (name; fromFit.draws.columnNames)
+        assert(fromFit.draws.column(name) == fromJson.draws.column(name), name);
+    auto csvMode = runOptimize(model.executable, data, root, optim).csv;
+    auto files = runLaplace(model.executable, data, csvMode, root, options);
+    const imported = readLaplace(files.csv);
+    assert(imported.draws.column("theta") == fromJson.draws.column("theta"));
+    exportApproximation(comparison, "laplace", files.csv, imported.draws);
+    options.calculateLp = false;
+    auto path = buildPath(root, "mode for laplace.json");
+    writeStanJson(path, ["theta": mode.estimate("theta")]);
+    auto fast = model.laplace(data, JsonFile(path), options);
+    assert(!fast.calculateLp && fast.draws.column("theta") == fromJson.draws.column("theta"));
+    foreach (value; fast.draws.column("log_p__")) assert(value.isNaN);
+    options.jacobian = false;
+    assertThrown!InferenceException(model.laplace(data, mode, options));
+    optim.algorithm = Optimizer.newton;
+    optim.iterations = 1;
+    auto stopped = model.optimize(data, optim);
+    assert(!stopped.converged);
+    options.jacobian = true;
+    assertThrown!InferenceException(model.laplace(data, stopped, options));
 }
 
 private void checkOptimization(CompiledModel model, JsonFile data, string root)
@@ -522,7 +587,9 @@ void main(string[] args)
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
     checkOptimization(model, input, root);
-    checkPathfinder(model, input, root);
+    auto comparison = args.length == 3 ? absolutePath(args[2]) : null;
+    checkPathfinder(model, input, root, comparison);
+    checkLaplace(model, input, root, comparison);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
 
