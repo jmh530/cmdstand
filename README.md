@@ -63,6 +63,8 @@ Use `fit.variable("A")` to select a model variable across chains. Its shape star
 
 Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Complex and tuple outputs can be read by exact CSV column label on a chain. Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
 
+Use `fit.samplerDiagnostics()` to inspect divergent transitions, maximum-depth hits, acceptance, step sizes, leapfrog steps and energies in the retained HMC draws. Each entry in `diagnostics.chains` identifies its chain. For example, `diagnostics.totalDivergences` counts divergences across chains and `diagnostics.minimumEbfmi` gives the lowest chain E-BFMI. Inspect `.isNull` before reading `.get` when a statistic may be unavailable, such as E-BFMI for constant energy or a tree-depth count for static HMC.
+
 CmdStan writes one saved draw per CSV row. Within that row it walks down each matrix column before moving to the next column. Here are the matrix columns from the example:
 
 | Saved draw | A.1.1 | A.2.1 | A.1.2 | A.2.2 |
