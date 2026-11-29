@@ -11,4 +11,5 @@ public import cmdstan.optimization;
 public import cmdstan.variational;
 
 public import cmdstan.posterior;
+public import cmdstan.pathfinder;
 public import cmdstan.sampling;

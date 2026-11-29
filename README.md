@@ -316,6 +316,8 @@ auto theta = approximation.draws.column("theta");
 
 ## Development
 
+See the [Pathfinder guide](docs/pathfinder.md) for single-path and multi-path approximate inference, importance resampling and path-specific output.
+
 - `dub test` runs fixture, discovery, and data tests.
 - `dub test :mir` runs the optional ndslice adapter tests from the repository root.
 - `dub run --root=tests/process` exercises subprocess scheduling and cleanup without CmdStan.
