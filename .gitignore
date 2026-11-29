@@ -17,3 +17,5 @@ __test__*
 /tests/process/process-check
 /cmdstand
 /benchmarks/bench-csv
+/install/cmdstand-install
+/install/cmdstand-install-test-*

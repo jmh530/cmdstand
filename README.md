@@ -107,7 +107,19 @@ dub run --quiet --root=examples/mir-draws -- examples/draws/square.csv > traces.
 
 ## Compile and sample
 
-Install [CmdStan](https://mc-stan.org/docs/cmdstan-guide/installation.html) and its GNU Make/C++ toolchain. The initial target releases are 2.39.0 and 2.40.0. Set `CMDSTAN` to the installation root or put a release under `~/.cmdstan/cmdstan-X.Y.Z`. An explicit installation uses `CmdStan.at(path)`. On Windows, make `mingw32-make`, the GNU toolchain and its runtime libraries available on PATH. Build staging and installation directories must have Make-compatible paths. Set `CompileOptions.stagingRoot` when the default temporary path contains spaces.
+Set `CMDSTAN` to an existing CmdStan installation or pass its path to `CmdStan.at(path)`. With `CMDSTAN` unset, `CmdStan.discover()` selects the newest complete stable release in `.cmdstan` under your home directory. The tested CmdStan releases are 2.39.0 and 2.40.0.
+
+To install one of these releases, first install GNU Make and a C++17 compiler. On Linux use a GNU toolchain. On macOS install the Xcode Command Line Tools. On Windows use MSYS2 UCRT64 GCC and `mingw32-make`, and put its UCRT64 `bin` and MSYS2 `usr/bin` directories on PATH for building and running models. The installer uses the system `tar` and `curl` for release downloads. Upstream also documents manual and conda installation. [CmdStan installation guide](https://mc-stan.org/docs/cmdstan-guide/installation.html)
+
+From a CmdStanD checkout, run:
+
+```sh
+dub run :install -- --release=2.40.0 --jobs=2
+```
+
+This downloads the official release archive, verifies its pinned SHA-256 digest, and runs the upstream build in its final directory. It defaults to one build job and `~/.cmdstan/cmdstan-2.40.0`. Use `--dir=PATH` to choose another parent. For a custom parent, set `CMDSTAN` to the installed path printed at completion. Choose installation and build staging paths compatible with GNU Make. Use a directory without spaces, for example `C:\stan` on Windows, and set `CompileOptions.stagingRoot` if your default temporary directory contains spaces.
+
+Pass `--archive=PATH` with an official tarball for an offline installation. Pass `--cache` to keep verified archives in `DIR/cmdstan-archives` for reuse. If a cached file fails verification, remove that archive and rerun. The installer requires a new destination and leaves a failed or interrupted build marked incomplete. Inspect that directory before removing it and retrying. Existing installations remain usable through their own paths.
 
 ```d
 import cmdstan;
