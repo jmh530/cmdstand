@@ -1,4 +1,7 @@
+module cmdstan.integration;
+
 import cmdstan;
+import cmdstan.internal.eligibility : rebuildReason;
 import std.algorithm : canFind;
 import std.conv : to;
 import std.exception : enforce;
@@ -47,15 +50,46 @@ private void checkSourceRecords(CmdStan stan, string root)
     }
     auto original = compileRecord();
     assert(original == compileRecord(), "Record depends on the temporary build directory");
+    auto recordFile = buildPath(root, "previous-build.json");
+    std.file.write(recordFile, original.toString);
+    options.stagingRoot = buildPath(tempDir(), "cmdstand-checks-" ~ randomUUID.toString);
+    mkdir(options.stagingRoot);
+    scope (exit) rmdir(options.stagingRoot); // Each lookup and build releases its own workspace.
+    auto reason = rebuildReason(stan, source, options, recordFile);
+    assert(!reason.length, reason);
+    {
+        auto hadPath = "CPATH" in environment;
+        auto previous = environment.get("CPATH", "");
+        scope (exit)
+        {
+            if (hadPath) environment["CPATH"] = previous;
+            else environment.remove("CPATH");
+        }
+        environment["CPATH"] = buildPath(root, "other headers");
+        assert(rebuildReason(stan, source, options, recordFile) == "Build configuration changed");
+    }
     std.file.write(leaf, "real f() { return 2; }\n");
     setTimes(leaf, modified, modified);
     assert(timeLastModified(leaf) == modified);
+    assert(rebuildReason(stan, source, options, recordFile).canFind("sourceSha256"));
     auto edited = compileRecord();
     assert(original["sourceSha256"] != edited["sourceSha256"]);
     options.includePaths = [second, first];
+    std.file.write(recordFile, edited.toString);
+    assert(rebuildReason(stan, source, options, recordFile).length);
     auto reversed = compileRecord();
     assert(edited["sourceSha256"] != reversed["sourceSha256"]);
     assert(reversed["includePaths"] == JSONValue([root, second, first]));
+
+    std.file.write(recordFile, "{");
+    assert(rebuildReason(stan, source, options, recordFile).length);
+    std.file.write(recordFile, `{"formatVersion":1}`);
+    assert(rebuildReason(stan, source, options, recordFile) == "Unsupported build record");
+    reversed["makeSettings"]["STANCFLAGS"] = JSONValue.init;
+    std.file.write(recordFile, reversed.toString);
+    assert(rebuildReason(stan, source, options, recordFile) == "Incomplete recorded Make settings");
+    remove(recordFile);
+    assert(rebuildReason(stan, source, options, recordFile).length);
 }
 
 private void checkTargetDependentFlags(CmdStan stan, string root)
@@ -83,6 +117,9 @@ private void checkTargetDependentFlags(CmdStan stan, string root)
     assert(record["makeSettings"]["CXXFLAGS_PROGRAM"].type == JSONType.null_);
     assert(record["makeSettings"]["STANCFLAGS"].str.canFind("--name=record_override"));
     assert(record["sourceStem"].str == "flag_test");
+    auto reason = rebuildReason(stan, source, CompileOptions.init,
+                                buildPath(dirName(model.executable), "build-record.json"));
+    assert(reason.canFind("MAKEFILES"), reason);
     assert(readText(model.buildLogPath).canFind("-DCMDSTAND_HAS_TARGET"));
 }
 
@@ -357,6 +394,15 @@ void main(string[] args)
     }
     auto model = stan.compile(source);
     scope (exit) model.close();
+    auto recordFile = buildPath(dirName(model.executable), "build-record.json");
+    auto reason = rebuildReason(stan, source, CompileOptions.init, recordFile);
+    assert(!reason.length, reason);
+    CompileOptions different;
+    different.enableThreads = true;
+    assert(rebuildReason(stan, source, different, recordFile).length);
+    different = CompileOptions.init;
+    different.warnPedantic = true;
+    assert(rebuildReason(stan, source, different, recordFile).length);
 
     struct Survey { int N; int[] y; }
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);

@@ -44,9 +44,12 @@ Each job records LDC, Make and Clang versions, both Make freshness results, the 
 
 The source check is the median of five iterations. Each iteration starts stanc twice (metadata, then include expansion) and hashes the expanded bytes with SHA-256. The compile column is one timed call to `CmdStan.compile` per release after its shared build products existed. It excludes saving and sampling. These observations cover a small model with two nested includes. A complete cache lookup would also need to check build settings and artifacts. The measurements do not establish a cache-hit time or a general speedup.
 
-## What a first implementation would need
+## Implementation status
 
-- Reuse the existing source-resolution and staging logic at lookup time. Store a versioned build record with the digest of the staged bytes, effective model name, installation identity, platform and build settings. Define which settings can be read reliably from supported installations. If a required setting cannot be determined, compile fresh.
+The internal input comparison now covers stock CmdStan 2.39.0 and 2.40.0. To check a release rule digest, use the checksum-verified release archive, hash each file listed in `cmdstan.internal.eligibility.ruleFiles` as raw bytes with SHA-256, concatenate the binary digests in listed order, and hash the result with SHA-256. Adding a supported release also requires reviewing its build rules, compiler selection and optional configuration files. [Current design](design.md)
+
+Two steps remain before callers can opt into reuse.
+
 - Keep the executable, runtime companions and original build log together. A cache hit should preserve the warnings a caller can read through `buildLogPath`. Coordinate concurrent builders and keep each completed build usable while a reader has it open. Closing one model must leave other users of the entry unaffected.
 - Before enabling reuse, exercise an unchanged model, an edited nested include, reversed include precedence, changed thread or pedantic settings, a missing artifact and a forced rebuild. Check both the reuse decision and the observable draws or diagnostics. Validate on Windows and macOS as well as Linux.
 
