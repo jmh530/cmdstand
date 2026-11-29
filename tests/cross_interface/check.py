@@ -8,6 +8,16 @@ import numpy as np
 import stanio
 
 parent = Path(sys.argv[1])
+for algorithm in ("lbfgs", "bfgs", "newton"):
+    mode = cmdstanpy.from_csv(str(parent / f"optimize-{algorithm}-raw.csv"), method="optimize")
+    with (parent / f"optimize-{algorithm}-parsed.csv").open(newline="") as stream:
+        rows = csv.reader(stream)
+        assert list(mode.column_names) == next(rows)
+        history = np.array([[float(x) for x in row] for row in rows])
+    assert history.shape[0] > 1
+    np.testing.assert_array_equal(history, mode.optimized_iterations_np)
+    np.testing.assert_array_equal(history[-1], mode.optimized_params_np)
+
 run, = parent.glob("run-*")
 paths = sorted(run.glob("chain-*/draws.csv"))
 fit = cmdstanpy.from_csv([str(path) for path in paths])

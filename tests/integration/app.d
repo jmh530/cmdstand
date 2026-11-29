@@ -478,6 +478,67 @@ private void checkSamplerControls(CompiledModel model, JsonFile data, string roo
     }
 }
 
+private void checkOptimization(T)(CompiledModel model, const T data, JsonFile input,
+                                  string root, string comparison)
+{
+    import std.array : join;
+    import std.math : isClose;
+    foreach (algorithm; [Optimizer.lbfgs, Optimizer.bfgs, Optimizer.newton])
+    {
+        OptimizeOptions o;
+        o.algorithm = algorithm;
+        if (algorithm == Optimizer.newton)
+        {
+            // Both upstream releases can reach the iteration limit from theta=0.5.
+            // Check termination at the stationary point, then exercise the limit below.
+            o.run.initial = JsonFile(buildPath(root, "Newton initial.json"));
+            writeStanJson(o.run.initial.path, ["theta": 0.2]);
+            o.iterations = 10;
+        }
+        else o.run.initRadius = 0.0;
+        o.run.seed = 12345u;
+        o.saveIterations = true;
+        if (comparison.length) o.run.outputDir = root;
+        auto result = model.optimize(data, o);
+        assert(result.algorithm == algorithm && !result.jacobian);
+        assert(result.iterations.rowCount > 1);
+        assert(result.converged && isClose(result.estimate("theta"), 0.2, 1e-4, 1e-5),
+               algorithm.to!string ~ " final theta: " ~ result.estimate("theta").to!string);
+        if (comparison.length)
+        {
+            mkdirRecurse(comparison);
+            auto prefix = buildPath(comparison, "optimize-" ~ algorithm.to!string);
+            copy(result.artifacts.csv, prefix ~ "-raw.csv");
+            auto file = File(prefix ~ "-parsed.csv", "wb");
+            auto names = result.iterations.columnNames;
+            file.writeln(names.join(","));
+            foreach (row; 0 .. result.iterations.rowCount)
+            {
+                foreach (i, name; names)
+                {
+                    if (i) file.write(",");
+                    file.writef("%.17g", result.iterations.column(name)[row]);
+                }
+                file.writeln();
+            }
+        }
+    }
+    OptimizeOptions limited;
+    limited.run.initRadius = 0.0;
+    limited.algorithm = Optimizer.newton;
+    limited.iterations = 1;
+    auto partial = model.optimize(data, limited);
+    assert(!partial.converged && partial.terminationCode == 40 && partial.iterations.rowCount == 1);
+    assert(!partial.artifacts.directory.length);
+    OptimizeOptions adjusted;
+    adjusted.jacobian = true;
+    adjusted.run.initRadius = 0.0;
+    auto files = runOptimize(model.executable, input, root, adjusted);
+    auto result = readOptimization(files.csv);
+    assert(result.jacobian && result.iterations.rowCount == 1);
+    assert(isClose(result.estimate("theta"), 0.25, 1e-4, 1e-5));
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -533,6 +594,7 @@ void main(string[] args)
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
+    checkOptimization(model, data, input, root, args.length == 3 ? absolutePath(args[2]) : null);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
     checkSamplerControls(model, input, root);
