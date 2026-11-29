@@ -1,8 +1,8 @@
 # When can CmdStanD reuse a compiled model?
 
-**Recommendation for review.** Keep fresh compilation as the default. Let callers opt into reusing a previous build when they compile the same source again. A caller who already knows which executable to run can use `CompiledModel.open` today. Source-based reuse and forced rebuild are proposed behaviors for a future release.
+Fresh compilation is the default. Set `CompileOptions.cacheDir` to reuse a previous build by source and `forceRebuild` to bypass lookup. A caller who already knows which executable to run can use `CompiledModel.open`.
 
-| When a caller opts into reuse | Proposed behavior |
+| When a caller opts into reuse | Behavior |
 |---|---|
 | The source resolves to the same staged bytes and the recorded build settings match. | Reuse the completed executable and its original build log. |
 | A nested include changes, a different include wins the search, or the model name changes. | Resolve the source again and rebuild if the resulting staged bytes or model name differ. |
@@ -48,14 +48,13 @@ The source check is the median of five iterations. Each iteration starts stanc t
 
 The internal input comparison now covers stock CmdStan 2.39.0 and 2.40.0. To check a release rule digest, use the checksum-verified release archive, hash each file listed in `cmdstan.internal.eligibility.ruleFiles` as raw bytes with SHA-256, concatenate the binary digests in listed order, and hash the result with SHA-256. Adding a supported release also requires reviewing its build rules, compiler selection and optional configuration files. [Current design](design.md)
 
-Two steps remain before callers can opt into reuse.
-
-- Keep the executable, runtime companions and original build log together. A cache hit should preserve the warnings a caller can read through `buildLogPath`. Coordinate concurrent builders and keep each completed build usable while a reader has it open. Closing one model must leave other users of the entry unaffected.
-- Before enabling reuse, exercise an unchanged model, an edited nested include, reversed include precedence, changed thread or pedantic settings, a missing artifact and a forced rebuild. Check both the reuse decision and the observable draws or diagnostics. Validate on Windows and macOS as well as Linux.
+The public compile path publishes completed generations and gives each handle its own copies. Integration tests cover reuse, forced rebuild, recovery after failure, missing artifacts, and changes to nested includes and their search order.
 
 A stronger guarantee that a hit is equivalent to a fresh build would require identifying the effective native inputs, including the tools, headers, objects and libraries actually used. A controlled immutable build environment is one possible way to establish that guarantee. These probes establish why a source digest and Make's freshness check alone cannot provide it.
 
 ## Repeat the investigation
+
+On POSIX the probe also starts two callers with an empty cache and counts invocations of Make and the C++ compiler. Both callers sample from the model after a single build. A third caller must sample without invoking either tool.
 
 From the repository root, use two stock CmdStan installations with their platform's stanc binary in `bin` and pass the native LDC executable explicitly. Run without custom Make or compiler search overrides. The probe uses temporary source and staging directories and does not edit either installation's configuration. As with any model build, upstream Make may update installation build products.
 

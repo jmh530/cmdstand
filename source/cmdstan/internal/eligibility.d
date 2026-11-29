@@ -183,16 +183,32 @@ package(cmdstan) StockInputs stockInputs(string root, string release, CompileOpt
 }
 
 // Empty means the recorded inputs are eligible. Artifact checks belong to
-// the eventual cache owner. Every incomplete observation returns a reason.
+// BuildCache. Every incomplete observation returns a reason.
 package(cmdstan) string rebuildReason(CmdStan stan, string source, CompileOptions options, string recordPath)
 {
-    version (Windows) enum suffix = ".exe";
-    else enum suffix = "";
+    JSONValue currentInputs()
+    {
+        version (Windows) enum suffix = ".exe";
+        else enum suffix = "";
+        source = fullPath(source);
+        import std.exception : enforce;
+        enforce(extension(source) == ".stan", "Expected a Stan source file");
+        auto directory = newDirectory(options.stagingRoot, "cmdstand-check-");
+        scope (exit) removeArtifactDirectory(directory);
+        auto prepared = prepareSource(buildPath(stan.path, "bin", "stanc" ~ suffix), source,
+                                      directory, buildPath(directory, "stanc.log"), options);
+        return buildInputs(prepared, stan.path, stan.versionString, options);
+    }
+    return rebuildReason(stockInputs(stan.path, stan.versionString, options), options, recordPath, currentInputs());
+}
+
+package(cmdstan) string rebuildReason(StockInputs stock, CompileOptions options, string recordPath,
+                                     lazy JSONValue current)
+{
     try
     {
         auto saved = parseJSON(readText(recordPath));
         if (saved["formatVersion"].integer != 2) return "Unsupported build record";
-        auto stock = stockInputs(stan.path, stan.versionString, options);
         if (stock.reason.length) return stock.reason;
         if (saved["make"].str != defaultMake) return "Previous build used a custom Make executable";
         auto settings = saved["makeSettings"];
@@ -205,13 +221,6 @@ package(cmdstan) string rebuildReason(CmdStan stan, string source, CompileOption
         if (saved["stockInputs"].type != JSONType.string) return "Previous build configuration was unknown";
         if (saved["stockInputs"].str != stock.digest) return "Build configuration changed";
 
-        source = fullPath(source);
-        if (extension(source) != ".stan") return "Expected a Stan source file";
-        auto directory = newDirectory(options.stagingRoot, "cmdstand-check-");
-        scope (exit) removeArtifactDirectory(directory);
-        auto prepared = prepareSource(buildPath(stan.path, "bin", "stanc" ~ suffix), source,
-                                      directory, buildPath(directory, "stanc.log"), options);
-        auto current = buildInputs(prepared, stan.path, stan.versionString, options);
         foreach (key, value; current.object)
             if (saved[key] != value) return "Changed build input: " ~ key;
         return null;

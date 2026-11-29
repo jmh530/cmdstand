@@ -2,8 +2,9 @@
 module cmdstan.installation;
 
 import cmdstan.internal.workspace;
-import cmdstan.internal.buildrecord : buildRecordMakefile, defaultMake, prepareSource, writeBuildRecord;
-import cmdstan.internal.eligibility : stockInputs;
+import cmdstan.internal.buildcache : BuildCache;
+import cmdstan.internal.buildrecord : buildInputs, buildRecordMakefile, defaultMake, prepareSource, writeBuildRecord;
+import cmdstan.internal.eligibility : rebuildReason, stockInputs;
 import cmdstan.csv : SummaryTable, readSummaryCsv;
 import cmdstan.model : CompiledModel;
 import cmdstan.sampling : tail;
@@ -12,7 +13,7 @@ import std.array : split;
 import std.conv : to;
 import std.exception : basicExceptionCtors, enforce;
 import std.file;
-import std.path : absolutePath, baseName, buildPath, expandTilde, extension;
+import std.path : absolutePath, baseName, buildPath, dirName, expandTilde, extension;
 import std.process : Config, ProcessException, environment, execute, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.string : splitLines, strip;
@@ -44,6 +45,10 @@ struct CompileOptions
     bool warnPedantic;
     /// Request STAN_THREADS=true for this build. By default, use the installation's settings.
     bool enableThreads;
+    /// Caller-owned cache directory. Empty (default) always compiles fresh.
+    string cacheDir;
+    /// Bypass lookup and publish a fresh eligible build in cacheDir. Defaults to false.
+    bool forceRebuild;
 }
 
 /// An existing CmdStan installation used to build models and run its command-line tools.
@@ -94,10 +99,12 @@ struct CmdStan
 
     /++ Params:
             source = Existing .stan file. Its directory is searched first for includes.
-            options = Include directories, pedantic warnings, thread support, GNU Make and staging path overrides.
-        Returns: A reusable compiled model. Call close when finished with it.
+            options = Build settings and optional cache directory. With cacheDir set,
+                reuse a matching stock build unless forceRebuild is true.
+        Returns: A compiled model with privately owned files and its original build log.
+            Call close when finished. Cached files remain available to later calls.
         Throws: CompilationException for invalid include directories or if
-            translation or the upstream build fails. Additional directory paths
+            translation, the upstream build or cache publication fails. Additional directory paths
             must be representable in stanc's comma-separated search list.
     +/
     CompiledModel compile(string source, CompileOptions options = CompileOptions.init) const
@@ -119,13 +126,29 @@ struct CmdStan
             auto prepared = prepareSource(stanc, source, directory, log, options);
             string make = options.make.length ? options.make : defaultMake;
             auto target = buildPath(directory, prepared.stem ~ suffix);
-            string stockDigest;
             // Upstream Make may update shared installation objects even for a fresh target.
             synchronized
             {
                 auto lockName = "cmdstand-build-" ~ root.sha256Of.toHexString.idup ~ ".lock";
                 auto lockFile = File(buildPath(tempDir(), lockName), "a+b");
                 lockFile.lock();
+                BuildCache cache;
+                File cacheLock;
+                if (options.cacheDir.length)
+                {
+                    cache = BuildCache(options.cacheDir, root, source);
+                    cacheLock = cache.lock();
+                }
+                auto stock = stockInputs(root, release, options);
+                auto eligible = (string record) => !rebuildReason(stock, options, record,
+                    buildInputs(prepared, root, release, options)).length;
+                if (cache.slot.length && stock.digest.length && !options.forceRebuild)
+                {
+                    auto hit = cache.restore(directory, baseName(target), eligible);
+                    if (hit.length)
+                        return new CompiledModel(directory, hit, source, root, release,
+                                                 buildPath(dirName(hit), "build.log"));
+                }
                 auto output = File(log, "ab");
                 import std.string : replace;
                 auto makeTarget = target;
@@ -142,15 +165,17 @@ struct CmdStan
                 if (!options.warnPedantic && exists(buildPath(root, "GNUmakefile")))
                     makefile = "GNUmakefile";
                 command ~= ["-f", makefile, "-f", fragment];
-                stockDigest = stockInputs(root, release, options).digest;
                 auto status = wait(spawnProcess(command ~ makeTarget, stdin, output, output, null,
                                                 Config.none, root));
                 enforce!CompilationException(status == 0 && exists(target),
                                               "GNU Make failed (exit " ~ status.to!string ~ ")");
-                if (stockDigest.length && stockInputs(root, release, options).digest != stockDigest)
-                    stockDigest = null;
+                output.close();
+                if (stock.digest.length && stockInputs(root, release, options).digest != stock.digest)
+                    stock.digest = null;
+                writeBuildRecord(directory, prepared, root, release, make, options, log, stock.digest);
+                if (cache.slot.length && stock.digest.length && eligible(buildPath(directory, "build-record.json")))
+                    cache.publish(target);
             }
-            writeBuildRecord(directory, prepared, root, release, make, options, log, stockDigest);
             return new CompiledModel(directory, target, source, root, release, log);
         }
         catch (Exception e)
