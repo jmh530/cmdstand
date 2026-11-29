@@ -630,6 +630,15 @@ package(cmdstan) struct MethodCsv
     string[] comments;
 }
 
+private void readSetting(ref string[string] settings, string comment)
+{
+    auto eq = comment.indexOf('=');
+    if (eq < 0) return;
+    auto value = comment[eq + 1 .. $].strip;
+    if (value.endsWith("(Default)")) value = value[0 .. $ - "(Default)".length].strip;
+    settings[comment[0 .. eq].strip] = value;
+}
+
 package(cmdstan) MethodCsv readMethodCsv(string path, string method)
 {
     auto file = File(path, "rb");
@@ -648,14 +657,7 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
         {
             auto comment = line[1 .. $].strip.idup;
             result.comments ~= comment;
-            auto eq = comment.indexOf('=');
-            if (!header && eq >= 0)
-            {
-                auto value = comment[eq + 1 .. $].strip;
-                if (value.endsWith("(Default)"))
-                    value = value[0 .. $ - "(Default)".length].strip;
-                result.settings[comment[0 .. eq].strip] = value;
-            }
+            if (!header) readSetting(result.settings, comment);
             continue;
         }
         if (header) { ++count; continue; }
@@ -712,6 +714,203 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
     }
     enforce!CsvException(row == count, path ~ ": incomplete file");
     return result;
+}
+
+// CmdStan's standalone GQ reader consumes every numeric row. Project a file
+// onto its retained draws, preserving numeric text at the original precision.
+package(cmdstan) size_t stageFittedCsv(string path, string destination)
+{
+    auto input = File(path, "rb");
+    auto output = File(destination, "wb");
+    auto locale = numericLocale();
+    enforce!CsvException(locale !is null, "Could not create C numeric locale");
+    scope (exit) freeLocale(locale);
+    string[string] settings;
+    size_t width, row, skipped, expected, written, statusIndex = size_t.max;
+    bool hasExpected, finalOnly;
+    size_t pathIndex = size_t.max, pathCount, perPath, firstPath;
+    size_t[size_t] pathRows;
+    bool resampled, singlePathFooter;
+    char[] finalRow;
+    double code;
+    void check(bool ok, lazy string detail)
+    {
+        enforce!CsvException(ok, path ~ ": " ~ detail);
+    }
+    size_t number(string key)
+    {
+        check((key in settings) !is null, "missing " ~ key);
+        try { return settings[key].to!size_t; }
+        catch (Exception) { throw new CsvException(path ~ ": invalid " ~ key); }
+    }
+    bool flag(string key)
+    {
+        auto value = settings.get(key, "");
+        check(value == "true" || value == "false" || value == "1" || value == "0", "invalid " ~ key);
+        return value == "true" || value == "1";
+    }
+    foreach (raw; input.byLine())
+    {
+        auto line = raw.strip;
+        if (!line.length) continue;
+        if (line[0] == '#')
+        {
+            if (!width) readSetting(settings, line[1 .. $].strip.idup);
+            else if (pathCount && line[1 .. $].strip.startsWith("Elapsed Time: ") &&
+                     line.endsWith(" seconds (Pathfinder)")) singlePathFooter = true;
+            continue;
+        }
+        if (!width)
+        {
+            auto labels = line.idup.split(",");
+            width = labels.length;
+            bool[string] seen;
+            foreach (i, label; labels)
+            {
+                check(label.length && label == label.strip && label !in seen, "invalid fitted CSV header");
+                seen[label] = true;
+                if (label == "converged__") statusIndex = i;
+                if (label == "path__") pathIndex = i;
+            }
+            auto method = settings.get("method", "");
+            switch (method)
+            {
+                case "sample":
+                    auto thin = number("thin");
+                    check(thin != 0, "zero thinning interval");
+                    size_t thinned(size_t n) { return n / thin + (n % thin != 0); }
+                    if (flag("save_warmup") && settings.get("algorithm", "") != "fixed_param")
+                        skipped = thinned(number("num_warmup"));
+                    expected = thinned(number("num_samples"));
+                    hasExpected = true;
+                    break;
+                case "variational":
+                    skipped = 1; // Variational approximation at its mean, before the draws.
+                    expected = number("output_samples");
+                    hasExpected = true;
+                    break;
+                case "optimize":
+                    finalOnly = true;
+                    check(statusIndex < width, "missing optimizer termination code");
+                    break;
+                case "laplace":
+                    expected = number("draws");
+                    hasExpected = true;
+                    break;
+                case "":
+                    break;
+                case "pathfinder":
+                    pathCount = number("num_paths");
+                    perPath = number("num_draws");
+                    firstPath = number("id");
+                    check(pathCount && perPath && firstPath <= uint.max && pathCount - 1 <= uint.max - firstPath &&
+                          pathIndex < width, "invalid Pathfinder configuration");
+                    resampled = pathCount > 1 && flag("psis_resample") && flag("calculate_lp");
+                    if (resampled) expected = number("num_psis_draws");
+                    break;
+                default:
+                    throw new CsvException(path ~ ": unsupported fitted method " ~ method);
+            }
+            output.writeln(line);
+            continue;
+        }
+        size_t col;
+        foreach (token; line.splitter(','))
+        {
+            check(col < width, "extra fitted parameter column");
+            double value;
+            try { value = parseCell(token.strip, locale); }
+            catch (CsvException e) { throw new CsvException(path ~ ": invalid fitted numeric row " ~ (row + 1).to!string); }
+            if (col == statusIndex) code = value;
+            if (pathCount && col == pathIndex)
+            {
+                check(value >= firstPath && value <= firstPath + (pathCount - 1) &&
+                      value == cast(uint)value, "invalid Pathfinder path ID");
+                ++pathRows[cast(uint)value];
+            }
+            ++col;
+        }
+        check(col == width, "missing fitted parameter column");
+        ++row;
+        if (row <= skipped) continue;
+        if (finalOnly)
+        {
+            finalRow.length = line.length;
+            finalRow[] = line[];
+        }
+        else
+        {
+            output.writeln(line);
+            ++written;
+        }
+    }
+    if (finalOnly && row)
+    {
+        check(terminalOptimizationCode(code), "optimizer output ends at an incomplete or failed iteration");
+        output.writeln(finalRow);
+        written = 1;
+    }
+    if (pathCount)
+    {
+        // Per-path and combined files share metadata. Upstream marks completed individual
+        // paths with a singular timing footer. Without it, validate as primary output.
+        if (singlePathFooter) check(pathRows.length == 1, "mixed IDs in a Pathfinder path");
+        if (resampled && !singlePathFooter) hasExpected = true;
+        else foreach (n; pathRows) check(n == perPath, "incomplete Pathfinder path");
+    }
+    check(written > 0 && (!hasExpected || written == expected), "unexpected number of fitted draws");
+    output.close();
+    return written;
+}
+
+package(cmdstan) bool terminalOptimizationCode(double code)
+{
+    import std.algorithm : canFind;
+    return [10.0, 20, 21, 30, 31, 40].canFind(code);
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
+    import std.exception : assertThrown;
+    import std.file : readText, write;
+    import std.path : buildPath;
+    auto dir = newDirectory(null, "fitted-rows-");
+    scope (exit) removeArtifactDirectory(dir);
+    auto source = buildPath(dir, "source.csv"), staged = buildPath(dir, "staged.csv");
+    enum header = "a,b\n";
+    enum retained = "-0,1.0000000000000002\n1,2\n";
+    enum sample = "# method = sample\n# thin = 2 (Default)\n# save_warmup = 1\n" ~
+                  "# num_warmup = 3\n# num_samples = 3\n";
+    foreach (prefix; [sample ~ header ~ "8,8\n7,7\n# sampler note\n",
+                      sample ~ "# algorithm = fixed_param\n" ~ header,
+                      "# method = variational\n# output_samples = 2\n" ~ header ~ "9,9\n",
+                      "# method = laplace\n# draws = 2\n" ~ header,
+                      header])
+    {
+        write(source, prefix ~ retained);
+        assert(stageFittedCsv(source, staged) == 2);
+        assert(readText(staged) == header ~ retained);
+    }
+    enum optimizer = "# method = optimize\nconverged__,theta\n";
+    enum pf = "# method = pathfinder\n# id = 1\n# num_paths = 2\n# num_draws = 2\n" ~
+              "# num_psis_draws = 3\n# psis_resample = true\n# calculate_lp = true\npath__,theta\n";
+    enum pathRows = "1,0.4\n1,0.5\n";
+    write(source, pf ~ pathRows ~ "2,0.6\n");
+    assert(stageFittedCsv(source, staged) == 3);
+    write(source, pf ~ pathRows ~ "# Elapsed Time: 0.1 seconds (Pathfinder)\n");
+    assert(stageFittedCsv(source, staged) == 2);
+    write(source, optimizer ~ "0,1\n31,2\n");
+    assert(stageFittedCsv(source, staged) == 1);
+    assert(readText(staged) == "converged__,theta\n31,2\n");
+    foreach (broken; [sample ~ header ~ retained, optimizer ~ "0,1\n", pf ~ pathRows,
+                      "# method = sample\n" ~ header, "a,a\n1,2\n",
+                      header ~ "1\n", header ~ "1,2,3\n", header ~ "invalid,0\n",
+                      header, "# method = diagnose\n" ~ header ~ retained])
+    {
+        write(source, broken);
+        assertThrown!CsvException(stageFittedCsv(source, staged));
+    }
 }
 
 /// Numeric stansummary output in upstream row and column order.

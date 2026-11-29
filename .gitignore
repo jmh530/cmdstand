@@ -24,3 +24,5 @@ __test__*
 /benchmarks/bench-csv
 /install/cmdstand-install
 /install/cmdstand-install-test-*
+
+/examples/predict/predict-demo

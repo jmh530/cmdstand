@@ -402,6 +402,11 @@ package string tail(string path)
 struct SampleFit
 {
     private ChainDraws[] draws;
+    private string[] sourceFiles;
+    /// Returns: Borrowed CSV paths in fit order for retained or imported draws.
+    /// Transient fits have an empty list. Callers keep files available and
+    /// unchanged when using them for a later CmdStan operation.
+    @property const(string)[] csvPaths() const @safe pure nothrow { return sourceFiles; }
     /// Common seed. Zero also denotes missing or differing seeds in an imported fit.
     uint seed;
     /// Retained run metadata, empty for a transient run or an imported fit.
@@ -440,6 +445,7 @@ struct SampleFit
 +/
 SampleFit readSampleFit(const(string)[] csvPaths...)
 {
+    import std.path : absolutePath;
     import std.conv : ConvException;
     enforce!SamplingException(csvPaths.length, "Expected at least one sampling CSV");
     SampleFit fit;
@@ -466,6 +472,7 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
         if (!fit.draws.length) fit.seed = seed;
         else if (fit.seed != seed) fit.seed = 0;
         fit.append(chain, path);
+        fit.sourceFiles ~= absolutePath(path);
     }
     return fit;
 }
@@ -614,7 +621,11 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
         fit.append(draws, c.csv);
     }
     fit.seed = run.seed;
-    if (o.outputDir.length) fit.artifacts = run;
+    if (o.outputDir.length)
+    {
+        fit.artifacts = run;
+        foreach (ref child; run.chains) fit.sourceFiles ~= child.csv;
+    }
     else removeArtifactDirectory(directory);
     return fit;
 }

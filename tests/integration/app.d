@@ -832,6 +832,7 @@ void main(string[] args)
     auto files = runSample(model.executable, input, root, o);
     checkSummary(stan, [files.chains[0].csv, files.chains[1].csv], root);
     auto reopened = readSampleFit(files.chains[1].csv, files.chains[0].csv);
+    checkGeneratedQuantities(stan, reopened, fit, transient, root, args.length == 3 ? o.outputDir : null);
     assert(reopened.chainCount == 2 && reopened.seed == o.seed);
     assert(fit.chainCount == 2 && fit.seed == o.seed);
     foreach (i; 0 .. fit.chainCount)
@@ -889,4 +890,36 @@ void main(string[] args)
     restored.close();
     assert(exists(saved));
     writeln("Validated CmdStan ", stan.versionString, " in ", fit.artifacts.directory);
+}
+
+private void checkGeneratedQuantities(CmdStan stan, SampleFit reversed, SampleFit fit,
+                                      SampleFit transient, string root, string referenceParent)
+{
+    import std.exception : assertThrown;
+    import std.math : abs;
+    struct Prediction { int trials; }
+    auto source = buildPath(dirName(__FILE_FULL_PATH__), "..", "..", "examples", "predict", "predict.stan");
+    auto model = stan.compile(source);
+    scope (exit) model.close();
+    GeneratedQuantitiesOptions options;
+    options.firstId = 7;
+    options.run.seed = 1234;
+    assertThrown!InferenceException(model.generateQuantities(Prediction(20), transient, options));
+    assert(fit.csvPaths.length == 2 && reversed.csvPaths.length == 2);
+    options.run.outputDir = buildPath(referenceParent.length ? referenceParent : root, "predictions, retained");
+    auto prediction = model.generateQuantities(Prediction(20), reversed, options);
+    auto imported = readGeneratedQuantities(prediction.artifacts.csvFiles);
+    options.run.outputDir = null;
+    auto repeat = model.generateQuantities(Prediction(20), reversed.csvPaths, options);
+    foreach (i, group; prediction.groups)
+    {
+        if (referenceParent.length)
+            copy(prediction.artifacts.csvFiles[i], buildPath(referenceParent, "prediction-" ~ i.to!string ~ ".csv"));
+        auto theta = reversed.chain(i).column("theta");
+        assert(group.columnNames == ["expected_successes", "successes"] && group.rowCount == theta.length);
+        foreach (j, expected; group.column("expected_successes"))
+            assert(abs(expected - 20 * theta[j]) < 1e-12);
+        assert(repeat.groups[i].column("successes") == group.column("successes"));
+        assert(imported.groups[i].column("successes") == group.column("successes"));
+    }
 }

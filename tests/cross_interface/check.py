@@ -61,3 +61,12 @@ for group, row, column in np.ndindex(2, 3, 4):
 from check_approximations import check_approximations
 
 check_approximations(parent)
+
+# The prediction run supplied the fitted chains in reverse order, with saved warmup.
+for i, source in enumerate(reversed(paths)):
+    posterior = cmdstanpy.from_csv(str(source)).stan_variable("theta")
+    with (parent / f"prediction-{i}.csv").open(newline="") as stream:
+        generated = list(csv.DictReader(line for line in stream if line.strip() and not line.startswith("#")))
+    np.testing.assert_allclose([float(row["expected_successes"]) for row in generated],
+                               20 * posterior, rtol=1e-14, atol=1e-14)
+    assert all(0 <= int(row["successes"]) <= 20 for row in generated)

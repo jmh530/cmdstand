@@ -1,7 +1,7 @@
 /// Run CmdStan optimization and read constrained parameter estimates.
 module cmdstan.optimization;
 
-import cmdstan.csv : CsvException, MethodTable, readMethodCsv;
+import cmdstan.csv : CsvException, MethodTable, readMethodCsv, terminalOptimizationCode;
 import cmdstan.inference;
 import cmdstan.json : JsonFile;
 import cmdstan.model : CompiledModel;
@@ -73,7 +73,7 @@ OptimizationResult readOptimization(string path)
     enforce!CsvException(csv.table.rowCount, path ~ ": missing optimizer estimate");
     csv.table.column("lp__");
     auto code = csv.table.column("converged__")[$-1];
-    enforce!CsvException([10.0, 20, 21, 30, 31, 40].canFind(code),
+    enforce!CsvException(terminalOptimizationCode(code),
                          path ~ ": optimizer CSV ends without a recognized termination code");
     auto jacobian = csv.settings.get("jacobian", "");
     enforce!CsvException(["0", "1", "false", "true"].canFind(jacobian), path ~ ": invalid jacobian");

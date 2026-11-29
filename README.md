@@ -357,3 +357,23 @@ The [Laplace guide](docs/laplace.md) shows how to draw around a fitted mode, use
 - `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
 
 See [design](docs/design.md) and [roadmap](ROADMAP.md). Code is licensed under BSD-3-Clause. Stan is a registered trademark of NumFOCUS.
+
+## Posterior predictions
+
+A saved sampling fit can supply parameter draws to a new generated quantities block. Set `SampleOptions.outputDir` before sampling to keep the fitted CSVs. To use files from a previous session, pass an ordered list of CSV paths or call `readSampleFit` on them. A transient fit keeps the numerical draws in memory and releases its files.
+
+```d
+struct Prediction { int trials; }
+auto predict = stan.compile("examples/predict/predict.stan");
+scope (exit) predict.close();
+GeneratedQuantitiesOptions options;
+options.run.seed = 1234;
+auto predictions = predict.generateQuantities(Prediction(20), fit, options);
+auto successes = predictions.groups[0].column("successes");
+```
+
+The prediction model must accept the original parameters in the same declaration order. Its data and generated quantities may change. Each group corresponds to one supplied file, and each row to one fitted draw after warmup. To run the [posterior predictive example](examples/predict/app.d) from the repository root, pass existing Bernoulli sampling files.
+
+```sh
+dub run --root=examples/predict -- examples/predict/predict.stan chain1.csv chain2.csv
+```

@@ -99,15 +99,15 @@ package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T 
         scope (failure) removeArtifactDirectory(run.directory);
         static if (!is(T == JsonFile))
         {
-            input = buildPath(run.directory, "data.json");
-            writeStanJson(input, data);
+            input = "data.json";
+            writeStanJson(buildPath(run.directory, input), data);
         }
         if (stageArguments !is null) methodArgs ~= stageArguments(run.directory);
     }
     run.csv = buildPath(run.directory, "output.csv");
     run.stdoutLog = buildPath(run.directory, "stdout.log");
     run.stderrLog = buildPath(run.directory, "stderr.log");
-    run.argv = [exe] ~ methodArgs ~ common ~ ["data", "file=" ~ input, "output", "file=" ~ run.csv,
+    run.argv = [exe] ~ methodArgs ~ common ~ ["data", "file=" ~ input, "output", "file=output.csv",
         "sig_figs=" ~ options.sigFigs.to!string, "refresh=" ~ options.refresh.to!string];
     try
     {
