@@ -11,6 +11,7 @@ __test__*
 /examples/bernoulli/bernoulli-demo
 /examples/draws/draw-traces
 /examples/mir-draws/mir-draw-traces
+/examples/mir-regression/mir-regression
 /mir/cmdstand-mir-test-library
 /mir/mir-test-library
 /tests/integration/integration

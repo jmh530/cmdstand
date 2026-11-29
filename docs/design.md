@@ -44,6 +44,8 @@ The header establishes indexed extents for dense numeric outputs of any rank. Th
 
 The optional DUB subpackage `cmdstand:mir` exposes a runtime-rank indexing handle through `DrawView.asSlice`. The first bracket expression supplies one integer or half-open range per input axis. The number of ranges determines the compile-time rank of the native Mir result, a `Slice!(const(double)*, N, Universal)`. All-integer selection returns a scalar. The adapter checks dimensions, bounds and strides against the buffer, and shares the GC-owned numeric storage. The resulting slice supports Mir iteration and random access.
 
+An input container opts into rectangular numerical serialization with `asStanArray`. Its shape is a fixed-length `size_t[N]` and its index operation accepts a coordinate of that type. The core owns JSON formatting, shape checks, and recursion over axes. It allocates no packed copy of the input. The optional Mir package exposes this operation for ndslice views, including transposed, strided and read-only data. A zero-length axis emits an empty list at that nesting depth; JSON cannot encode the extents of subsequent axes in that branch. When writing an array of views the writer checks their full shapes, including those hidden extents.
+
 ## Posterior summaries
 
 `CmdStan.summary` passes chain CSV paths to the selected installation's `bin/stansummary`. CmdStan computes the statistics and writes its machine-readable CSV at 17 significant digits. Each invocation owns a temporary directory for the output and process log. The caller owns the chain files. The returned table owns its data, so callers can query it after removing those files. A transient fit must be sampled with output retention enabled if its chain CSVs will be needed later.
