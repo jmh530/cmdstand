@@ -410,6 +410,38 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     return hit; // Sample this private copy after the original and replacement have closed.
 }
 
+private void checkPathfinder(CompiledModel model, JsonFile data, string root)
+{
+    import std.exception : assertThrown;
+    PathfinderOptions o;
+    o.run.seed = 142;
+    o.numPaths = 1;
+    o.numDraws = 30;
+    o.numElboDraws = 5;
+    o.numPsisDraws = 7;
+    auto single = model.pathfinder(data, o);
+    assert(!single.artifacts.directory.length && !single.resampled && single.draws.rowCount == 30);
+    o.numPaths = 2;
+    o.run.outputDir = root;
+    o.saveSinglePaths = true;
+    auto multi = model.pathfinder(data, o);
+    assert(multi.resampled && multi.draws.rowCount == 7);
+    auto first = multi.savedPath(0);
+    assert(readPathfinderPath(first.csv).rowCount == 30 && exists(first.diagnostics));
+    assert(readPathfinder(multi.artifacts.csv).draws.column("theta") == multi.draws.column("theta"));
+    auto bad = JsonFile(buildPath(root, "invalid path init.json"));
+    auto good = JsonFile(buildPath(root, "valid path init.json"));
+    writeStanJson(bad.path, ["theta": 2.0]);
+    writeStanJson(good.path, ["theta": 0.4]);
+    o.initialPerPath = [bad, good];
+    o.calculateLp = false;
+    auto partial = model.pathfinder(data, o);
+    assert(!partial.resampled && partial.draws.rowCount == 30);
+    foreach (id; partial.draws.column("path__")) assert(id == 2);
+    assertThrown!CsvException(readPathfinderPath(partial.savedPath(0).csv));
+    assert(readPathfinderPath(partial.savedPath(1).csv).rowCount == 30);
+}
+
 private void checkOptimization(CompiledModel model, JsonFile data, string root)
 {
     import std.math : isClose;
@@ -490,6 +522,7 @@ void main(string[] args)
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
     checkOptimization(model, input, root);
+    checkPathfinder(model, input, root);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
 

@@ -7,4 +7,5 @@ public import cmdstan.json;
 public import cmdstan.model;
 public import cmdstan.inference;
 public import cmdstan.optimization;
+public import cmdstan.pathfinder;
 public import cmdstan.sampling;
