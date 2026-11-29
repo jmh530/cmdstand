@@ -7,6 +7,7 @@ import std.conv : to;
 import std.exception : basicExceptionCtors, enforce;
 import std.stdio : File;
 import std.string : indexOf, strip;
+import std.typecons : Nullable;
 
 class CsvException : Exception
 {
@@ -56,6 +57,23 @@ package(cmdstan) struct SampleLayout
     bool saveWarmup;
 }
 
+/// CmdStan's elapsed time in seconds for one chain. Missing phases are null.
+struct ChainTiming
+{
+    Nullable!double warmupSeconds, samplingSeconds, totalSeconds;
+}
+
+/// Recorded model and sampler configuration. Missing text fields are empty.
+struct ChainMetadata
+{
+    string model, algorithm, engine;
+    /// Counts requested before thinning and the interval between saved draws.
+    size_t samples, warmup, thin;
+    bool saveWarmup;
+    /// The recorded NUTS maximum tree depth, or null if absent.
+    Nullable!uint maxDepth;
+}
+
 /// Owned draws for one chain. Phase buffers store each column contiguously.
 struct ChainDraws
 {
@@ -64,6 +82,8 @@ struct ChainDraws
     private double[] posterior, warmup;
     private string[] annotations;
     private size_t savedSamples, savedWarmup;
+    private Nullable!uint maxDepth;
+    private ChainTiming elapsed;
     package(cmdstan) uint id;
     package(cmdstan) bool hasRecordedId;
     package(cmdstan) uint nativeChainCount = 1;
@@ -82,6 +102,14 @@ struct ChainDraws
     @property size_t sampleCount() const @safe pure nothrow { return savedSamples; }
     /// Returns: Number of saved warmup iterations after thinning.
     @property size_t warmupCount() const @safe pure nothrow { return savedWarmup; }
+    /// Returns: Configuration used for this chain, including pre-thinning iteration counts.
+    @property ChainMetadata metadata() const @safe pure nothrow
+    {
+        return ChainMetadata(layout.model, layout.algorithm, layout.engine,
+            layout.samples, layout.warmup, layout.thin, layout.saveWarmup, maxDepth);
+    }
+    /// Returns: Times recorded at the end of the CSV in seconds; absent timings are null.
+    @property ChainTiming timing() const @safe pure nothrow { return elapsed; }
 
     /++ Params:
             name = Exact CSV label, including any one-based Stan indices.
@@ -337,7 +365,7 @@ private ChainDraws readChain(File input, string path, ulong bytes)
     ChainDraws chain;
     size_t lineNumber, row;
     string[string] settings;
-    bool inOutput;
+    bool inOutput, inTiming;
 
     void check(bool condition, lazy string detail)
     {
@@ -361,7 +389,11 @@ private ChainDraws readChain(File input, string path, ulong bytes)
         {
             string comment = line[1 .. $].strip.idup;
             chain.annotations ~= comment;
-            if (chain.names.length) continue;
+            if (chain.names.length)
+            {
+                readTiming(comment, chain.elapsed, inTiming, locale);
+                continue;
+            }
             auto eq = comment.indexOf('=');
             if (eq < 0)
             {
@@ -391,6 +423,12 @@ private ChainDraws readChain(File input, string path, ulong bytes)
             chain.layout = SampleLayout(settings.get("model", ""), settings.get("algorithm", ""),
                 settings.get("engine", ""), samples, warm, thin, save == "1" || save == "true");
             chain.recordedSeed = settings.get("seed", "");
+            if ("max_depth" in settings)
+            {
+                auto depth = number("max_depth");
+                check(depth > 0 && depth <= int.max, "invalid max_depth");
+                chain.maxDepth = cast(uint) depth;
+            }
             if ("num_chains" in settings)
             {
                 auto count = number("num_chains");
@@ -451,6 +489,31 @@ private ChainDraws readChain(File input, string path, ulong bytes)
     check(chain.names.length != 0, "missing header");
     check(row == chain.savedSamples + chain.savedWarmup, "incomplete chain");
     return chain;
+}
+
+// Preserve unrelated annotations, including timing text from other writers.
+private void readTiming(string comment, ref ChainTiming timing, ref bool inTiming, NumericLocale locale)
+{
+    import std.math : isFinite;
+    enum prefix = "Elapsed Time:";
+    if (comment.startsWith(prefix))
+    {
+        inTiming = true;
+        comment = comment[prefix.length .. $].strip;
+    }
+    else if (!inTiming) return;
+    auto split = comment.indexOf(" seconds (");
+    if (split <= 0) { inTiming = false; return; }
+    auto label = comment[split + " seconds ".length .. $];
+    inTiming = label == "(Warm-up)" || label == "(Sampling)";
+    if (!inTiming && label != "(Total)") return;
+    double seconds;
+    try { seconds = parseCell(comment[0 .. split], locale); }
+    catch (CsvException) { return; }
+    if (!seconds.isFinite || seconds < 0) return;
+    if (label == "(Warm-up)") timing.warmupSeconds = seconds;
+    else if (label == "(Sampling)") timing.samplingSeconds = seconds;
+    else timing.totalSeconds = seconds;
 }
 
 // Restrict conversion to the decimal grammar used by CmdStan CSV.
