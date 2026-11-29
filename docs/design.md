@@ -2,6 +2,8 @@
 
 ## Layers
 
+The root DUB package owns native D data and numerical buffers. Every inference method, posterior summary and diagnostic must be usable with the core and the relevant upstream CmdStan executables. Only explicitly selected adapter subpackages may depend on Mir. An adapter may borrow native storage, or traverse a numerical input by logical index for serialization. The core provides neither a Mir-specific overload nor a transitive Mir dependency. Statistical functionality can overlap with mir-stat without coupling the two releases.
+
 The file contracts are the foundation. A CSV reader owns numeric buffers and knows nothing about model compilation. A streaming JSON writer accepts named D data or a JSON object. A synchronous process supervisor accepts an executable and existing JSON, then returns artifact paths. The model convenience method composes these pieces and manages temporary files.
 
 An explicit installation snapshots the selected root and release. Compilation prepares the Stan source in a fresh staging directory and invokes GNU Make when a build is needed. The target retains the source basename for ordinary identifiers. Other filenames use a Make-compatible identifier with a digest of the original name so the CSV records a distinguishable model name. The build directory holds the executable, its runtime companions, model info and compiler log. The model records its source and installation. Closing the handle removes the directory. Builds against one installation use a lock across wrapper processes sharing a temp directory. Calls to close must occur after active uses of that model have finished.
