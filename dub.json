@@ -4,7 +4,7 @@
     "homepage": "https://github.com/jmh530/cmdstand",
     "license": "BSD-3-Clause",
     "targetType": "library",
-    "subPackages": ["mir"],
+    "subPackages": ["mir", "install"],
     "configurations": [
         {"name": "library"},
         {"name": "unittest", "targetType": "executable", "mainSourceFile": "tests/main.d"}

@@ -1,0 +1,8 @@
+{
+    "name": "install",
+    "description": "Install a supported official CmdStan release",
+    "license": "BSD-3-Clause",
+    "targetType": "executable",
+    "targetName": "cmdstand-install",
+    "dependencies": {"cmdstand": {"path": ".."}}
+}

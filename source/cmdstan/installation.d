@@ -23,6 +23,22 @@ version (Windows) private enum suffix = ".exe";
 else private enum suffix = "";
 
 class InstallationException : Exception { mixin basicExceptionCtors; }
+
+package(cmdstan) string defaultInstallParent()
+{
+    import std.path : isAbsolute;
+    version (Windows) auto home = environment.get("USERPROFILE", "");
+    else auto home = expandTilde("~");
+    enforce!InstallationException(home.length && isAbsolute(home),
+        "Cannot locate the user's home directory; specify a CmdStan path explicitly");
+    return buildPath(home, ".cmdstan");
+}
+
+version (Windows) unittest
+{
+    // expandTilde leaves Windows inputs unchanged; use the actual user profile.
+    assert(defaultInstallParent() == buildPath(environment["USERPROFILE"], ".cmdstan"));
+}
 class SummaryException : Exception { mixin basicExceptionCtors; }
 class DiagnoseException : Exception { mixin basicExceptionCtors; }
 class CompilationException : Exception
@@ -73,6 +89,8 @@ struct CmdStan
         auto root = fullPath(path);
         auto manifest = buildPath(root, "makefile");
         auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
+        enforce!InstallationException(!exists(buildPath(root, installMarker)),
+                                      "CmdStan installation has not finished: " ~ root);
         enforce!InstallationException(exists(manifest) && isFile(manifest) && exists(stanc) &&
             isFile(stanc), "Incomplete CmdStan installation: " ~ root);
         foreach (line; readText(manifest).splitLines)
@@ -95,7 +113,7 @@ struct CmdStan
     static CmdStan discover()
     {
         if ("CMDSTAN" in environment) return at(environment["CMDSTAN"]);
-        return findRelease(expandTilde("~/.cmdstan"));
+        return findRelease(defaultInstallParent());
     }
 
     /++ Params:
@@ -149,9 +167,8 @@ struct CmdStan
         try
         {
             foreach (p; [root, directory])
-                foreach (c; p)
-                    enforce!CompilationException(c >= 32 && !" \t#$%&'()*;<>?[]^`{|}!\"".canFind(c),
-                        "GNU Make requires a compatible installation and staging path: " ~ p);
+                enforce!CompilationException(makeCompatiblePath(p),
+                    "GNU Make requires a compatible installation and staging path: " ~ p);
             auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
             auto prepared = prepareSource(stanc, source, directory, log, options);
             string make = options.make.length ? options.make : defaultMake;
@@ -351,6 +368,11 @@ struct CmdStan
         }
         mkdir(buildPath(parent, "cmdstan-3.0.0"));
         assert(findRelease(parent).versionString == "2.40.0");
+        auto latest = buildPath(parent, "cmdstan-2.40.0");
+        write(buildPath(latest, installMarker), "2.40.0");
+        assertThrown!InstallationException(at(latest));
+        assert(findRelease(parent).versionString == "2.39.0");
+        remove(buildPath(latest, installMarker));
         assertThrown!InstallationException(at(buildPath(parent, "cmdstan-3.0.0")));
         auto previous = environment.get("CMDSTAN", null);
         bool wasSet = "CMDSTAN" in environment;

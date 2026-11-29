@@ -20,3 +20,5 @@ __test__*
 /cmdstand
 /docs/*.html
 /benchmarks/bench-csv
+/install/cmdstand-install
+/install/cmdstand-install-test-*

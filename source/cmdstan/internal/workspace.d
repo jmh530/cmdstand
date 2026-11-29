@@ -4,6 +4,16 @@ import std.file : exists, mkdir, mkdirRecurse, tempDir;
 import std.path : absolutePath, buildNormalizedPath, buildPath;
 import std.uuid : randomUUID;
 
+package(cmdstan) enum installMarker = ".cmdstand-installing";
+
+package(cmdstan) bool makeCompatiblePath(string path)
+{
+    import std.algorithm : canFind;
+    foreach (c; path)
+        if (c < 32 || " \t#$%&'()*;<>?[]^`{|}!\"".canFind(c)) return false;
+    return true;
+}
+
 package(cmdstan) string fullPath(string path)
 {
     return buildNormalizedPath(absolutePath(path));
