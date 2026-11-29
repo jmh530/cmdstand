@@ -3,6 +3,7 @@ module cmdstan.mir;
 
 public import cmdstan.json : asStanArray;
 import cmdstan.csv : CsvException, DrawView;
+import cmdstan.posterior : FitVariable;
 import mir.ndslice.slice : Slice, Universal;
 import std.exception : enforce;
 import std.meta : allSatisfy, Filter;
@@ -73,6 +74,43 @@ unittest
     auto matrices = a[0 .. $, 0, 0 .. $, 0 .. $];
     assert(matrices.shape == [2, 2, 3]);
     assert(matrices[1][1, 2] == trace[1]);
+}
+
+/++ Params:
+        variable = Sampling or warmup variable selected across a fit's chains.
+        chain = Zero-based index in fit order.
+    Returns: A selector over that chain's draw buffer. Bracket indices start
+        at saved iteration and follow Stan dimensions. The resulting slices
+        share the original storage and keep it alive.
+    Throws: CsvException for an unavailable chain.
++/
+IndexedDraws asSlice(FitVariable variable, size_t chain) @safe
+{
+    enforce!CsvException(chain < variable.byChain.length, "Draw chain out of bounds");
+    return variable.byChain[chain].asSlice;
+}
+
+///
+unittest
+{
+    import cmdstan.posterior : variable;
+    import cmdstan.sampling : readSampleFit;
+    import mir.ndslice.allocation : slice;
+    auto fit = readSampleFit(fixturePath("tests/fixtures/matrix.csv"));
+    auto matrices = fit.variable("m").asSlice(0);
+    auto first = matrices[0, 0 .. $, 0 .. $];
+    assert(first.shape == [2, 3] && &first[1, 2] == &fit.chain(0).column("m.2.3")[0]);
+    auto packed = slice!double(first.shape);
+    packed[] = first;
+    assert(&packed[0, 1] == &packed[0, 0] + 1);
+    packed[1, 2] = -1;
+    assert(first[1, 2] == 23);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    assertThrown!CsvException(FitVariable.init.asSlice(0));
 }
 
 private struct Interval { size_t lower, upper; }

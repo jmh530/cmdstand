@@ -119,6 +119,16 @@ assert(matrices[0][2, 3] == trace[0]);         // Random access to the first mat
 
 The first bracket expression returns a native Mir slice with one axis per range, or a single value if every selector is an integer. A slice shares the draw buffer, keeps it alive, and exposes its elements as read-only. The selected matrix retains its row and column strides. To call an in-place factorization, copy the selected matrix into a writable workspace of the layout that routine expects. You can reuse the workspace for successive draws.
 
+For a fit-level variable, select the chain when asking for a Mir view. Each chain has its own allocation, so one ordinary strided slice cannot span them all. Use Mir's `slice` when a numerical routine needs a writable row-major copy.
+
+```d
+import mir.ndslice.allocation : slice;
+auto matrices = fit.variable("m").asSlice(0);       // First chain
+auto first = matrices[0, 0 .. $, 0 .. $];          // Zero-copy first draw
+auto packed = slice!double(first.shape);           // Independent writable matrix
+packed[] = first;                                  // Copy in logical row/column order
+```
+
 The [Mir example](examples/mir-draws/app.d) follows a scalar trace and computes a determinant directly from each strided 2×2 matrix. Run it from the repository root to produce the same three plotting columns as the core example:
 
 ```sh

@@ -21,8 +21,8 @@ void main(string[] args)
     options.warmup = options.samples = 200;
     options.seed = 12345;
     auto fit = model.sample(Data(4, 2, x, observed), options);
-    auto beta = fit.chain(0).variable("beta").asSlice[0 .. $, 0 .. $];
-    auto means = fit.chain(0).variable("mu").asSlice[0 .. $, 0 .. $];
+    auto beta = fit.variable("beta").asSlice(0)[0 .. $, 0 .. $];
+    auto means = fit.variable("mu").asSlice(0)[0 .. $, 0 .. $];
     foreach (draw; 0 .. means.length)
         foreach (row; 0 .. predictors.length!1)
             enforce(isClose(means[draw, row], beta[draw, 0] + predictors[1, row] * beta[draw, 1],
