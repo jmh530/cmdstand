@@ -5,6 +5,7 @@ from pathlib import Path
 
 import cmdstanpy
 import numpy as np
+import stanio
 
 parent = Path(sys.argv[1])
 run, = parent.glob("run-*")
@@ -18,3 +19,33 @@ for chain, path in enumerate(paths):
         parsed = np.array([[float(x) for x in row] for row in rows])
     np.testing.assert_array_equal(parsed, draws[:, chain, :])
 print(f"Matched {draws.shape} draws/chain/column array with CmdStanPy {cmdstanpy.__version__}")
+
+with (parent / "sampler-diagnostics.csv").open(newline="") as stream:
+    reported = list(csv.DictReader(stream))
+assert len(reported) == draws.shape[1]
+for chain, stats in enumerate(reported):
+    def trace(name):
+        return draws[:, chain, fit.column_names.index(name)]
+
+    assert int(stats["chain"]) == fit.chain_ids[chain]
+    assert int(stats["divergences"]) == np.count_nonzero(trace("divergent__"))
+    max_depth = fit.metadata.cmdstan_config["max_depth"]
+    assert int(stats["max_depth_hits"]) == np.count_nonzero(trace("treedepth__") >= max_depth)
+    for label, column in [("mean_acceptance", "accept_stat__"), ("mean_stepsize", "stepsize__"),
+                          ("mean_leapfrog", "n_leapfrog__"), ("mean_energy", "energy__")]:
+        np.testing.assert_allclose(float(stats[label]), np.mean(trace(column)), rtol=1e-13)
+    # ArviZ 0.22.0 _bfmi, using the N-1 sample variance for each individual chain.
+    energy = trace("energy__")
+    expected = np.mean(np.diff(energy) ** 2) / np.var(energy, ddof=1)
+    np.testing.assert_allclose(float(stats["ebfmi"]), expected, rtol=1e-13)
+
+# The D integration checked every coordinate of this array of non-square
+# matrices against its Stan expression on both retained draws.
+# Use CmdStanPy's own variable reshaper directly on the fixed-parameter CSV.
+# Its header records requested warmup but its sampler emits no warmup rows.
+header, values = stanio.read_csv(str(parent / "fixed-draws.csv"))
+matrices = stanio.parse_header(header)["A"].extract_reshape(values[0])
+assert matrices.shape == (2, 2, 3, 4)
+for group, row, column in np.ndindex(2, 3, 4):
+    expected = 100 * (group + 1) + 10 * (row + 1) + column + 1
+    np.testing.assert_array_equal(matrices[:, group, row, column], [expected, expected])
