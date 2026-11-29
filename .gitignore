@@ -9,6 +9,7 @@ dub.selections.json
 __test__*
 /cmdstand-test-*
 /examples/bernoulli/bernoulli-demo
+/examples/inference-methods/inference-methods-demo
 /examples/draws/draw-traces
 /examples/mir-draws/mir-draw-traces
 /examples/mir-regression/mir-regression

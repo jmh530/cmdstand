@@ -31,6 +31,7 @@ jobs:
       - run: dub test --skip-registry=all
       - run: dub run --root=tests/process --skip-registry=all
       - run: dub build --root=examples/bernoulli --skip-registry=all
+      - run: dub build --root=examples/inference-methods --skip-registry=all
       - run: dub test :install --skip-registry=all
 
   mir:
