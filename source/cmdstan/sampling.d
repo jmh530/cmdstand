@@ -8,7 +8,7 @@ import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirect
 import cmdstan.json : JsonFile, writeStanJson;
 import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
-import core.time : msecs;
+import core.time : Duration, MonoTime, msecs;
 import std.conv : to;
 import std.exception : enforce, basicExceptionCtors;
 import std.file : exists, isFile, mkdir, rmdirRecurse;
@@ -62,9 +62,32 @@ struct SampleOptions
     int sigFigs = 17;
     /// CmdStan iteration reporting interval written to each chain's stdout log. Zero disables it.
     uint refresh;
+    /// Maximum wall time for all chains, including queuing, from the start of process
+    /// supervision. Zero disables the timeout. A timeout stops and reaps active chains.
+    Duration timeout;
+    /// Optional callback on the supervising thread. Set refresh to a positive
+    /// number to include iteration reports. Return promptly to allow supervision.
+    void delegate(SampleProgress) onProgress;
 }
 
 enum ChainState { queued, running, succeeded, failed, cancelled }
+
+/// Source of a progress notification.
+enum SampleMessage { state, stdout, stderr }
+
+/// Notification for one chain. Output arrives as ordered byte chunks within each
+/// stream; chunks may split lines or UTF-8 characters. The text remains valid
+/// after the callback. State notifications have empty text. On failure the
+/// exception contains the authoritative final states, including queued siblings.
+struct SampleProgress
+{
+    uint chainId;
+    ChainState state;
+    SampleMessage source;
+    string text;
+    /// Wall time since this chain was launched, including polling latency.
+    Duration elapsed;
+}
 
 struct ChainRun
 {
@@ -75,6 +98,9 @@ struct ChainRun
     string[] argv;
     /// Adapted metric JSON when saveMetric is requested, otherwise empty.
     string metricFile;
+    /// Observed process wall time, zero for chains that did not start.
+    Duration elapsed;
+    private MonoTime started;
 }
 
 struct SampleRun
@@ -184,6 +210,7 @@ private void validate(string exe, JsonFile data, SampleOptions o)
         o.initRadius.get.isFinite), "initRadius must be finite, nonnegative, and used without zeroInit");
     enforce!SamplingException(o.sigFigs >= -1 && o.sigFigs <= 18, "sigFigs must be between -1 and 18");
     enforce!SamplingException(o.refresh <= int.max, "refresh exceeds CmdStan integer range");
+    enforce!SamplingException(o.timeout >= Duration.zero, "timeout cannot be negative");
     validateHmc(o.sampler, o.hmc, o.chains, o.warmup);
 }
 
@@ -214,6 +241,30 @@ version (Windows)
 }
 else private import std.process : pollChild = tryWait;
 
+private struct LogOffsets { ulong stdout, stderr; }
+
+// Take independent snapshots from the spool files. Active children never wait
+// for the callback to drain a pipe. Bound work on each live poll for fairness.
+private void reportLog(scope void delegate(SampleProgress) notify, const ref ChainRun chain,
+                       SampleMessage source, string path, ref ulong offset, bool finished)
+{
+    import std.algorithm : min;
+    import std.file : getSize;
+    auto end = getSize(path);
+    if (end <= offset) return;
+    if (!finished) end = offset + min(end - offset, 64 * 1024UL);
+    auto log = File(path, "rb");
+    log.seek(cast(long)offset);
+    ubyte[8192] buffer = void;
+    while (offset < end)
+    {
+        auto bytes = log.rawRead(buffer[0 .. cast(size_t) min(end - offset, buffer.length)]);
+        if (!bytes.length) break;
+        offset += bytes.length;
+        notify(SampleProgress(chain.id, chain.state, source, cast(string)bytes.idup, chain.elapsed));
+    }
+}
+
 private SampleRun executeChains(string exe, string data, string directory, SampleOptions o, string[] paths)
 {
     SampleRun run;
@@ -222,13 +273,34 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
     run.chains.length = o.chains;
     foreach (i, ref c; run.chains) c.id = o.chainIds.length ? o.chainIds[i] : cast(uint)i + 1;
     Pid[] children = new Pid[o.chains];
+    auto started = MonoTime.currTime;
+    auto nextUpdate = started;
+    LogOffsets[] offsets;
+    if (o.onProgress !is null) offsets.length = o.chains;
     size_t next, active;
+    void checkDeadline()
+    {
+        enforce!SamplingException(o.cancellation is null || !o.cancellation.cancelled, "Sampling cancelled");
+        enforce!SamplingException(o.timeout == Duration.zero || MonoTime.currTime - started < o.timeout,
+                                  "Sampling timed out");
+    }
+    void notifyProgress(SampleProgress event)
+    {
+        o.onProgress(event);
+        checkDeadline();
+    }
+    scope (failure) foreach (i, child; children)
+    {
+        if (child is null) continue;
+        finishChild(child, run.chains[i]);
+        run.chains[i].elapsed = MonoTime.currTime - run.chains[i].started;
+    }
     try
     {
         o.hmc.metricFiles = prepareMetrics(o.hmc, directory);
         while (next < o.chains || active)
         {
-            enforce!SamplingException(o.cancellation is null || !o.cancellation.cancelled, "Sampling cancelled");
+            checkDeadline();
             while (next < o.chains && active < o.parallelChains)
             {
                 auto c = &run.chains[next];
@@ -244,20 +316,39 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
                 auto errFile = File(c.stderrLog, "wb");
                 children[next] = spawnProcess(c.argv, stdin, outFile, errFile,
                                               ["STAN_NUM_THREADS": o.threadsPerChain.to!string], Config.none, cwd);
+                c.started = MonoTime.currTime;
                 c.state = ChainState.running;
                 ++active;
                 ++next;
+                if (o.onProgress !is null)
+                    o.onProgress(SampleProgress(c.id, c.state));
+                checkDeadline();
             }
+            auto now = MonoTime.currTime;
+            bool report = o.onProgress !is null && now >= nextUpdate;
+            if (report) nextUpdate = now + 100.msecs;
             foreach (i, ref child; children[0 .. next])
             {
                 if (child is null) continue;
                 auto status = pollChild(child);
-                if (!status.terminated) continue;
-                child = null;
-                --active;
                 auto c = &run.chains[i];
-                c.exitCode = status.status;
-                c.state = status.status ? ChainState.failed : ChainState.succeeded;
+                if (!status.terminated && !report) continue;
+                c.elapsed = now - c.started;
+                if (status.terminated)
+                {
+                    child = null;
+                    --active;
+                    c.exitCode = status.status;
+                    c.state = status.status ? ChainState.failed : ChainState.succeeded;
+                }
+                if (o.onProgress !is null)
+                {
+                    reportLog(&notifyProgress, *c, SampleMessage.stdout, c.stdoutLog, offsets[i].stdout, status.terminated);
+                    reportLog(&notifyProgress, *c, SampleMessage.stderr, c.stderrLog, offsets[i].stderr, status.terminated);
+                    if (status.terminated)
+                        notifyProgress(SampleProgress(c.id, c.state, SampleMessage.state, "", c.elapsed));
+                }
+                if (!status.terminated) continue;
                 enforce!SamplingException(status.status == 0, "Chain " ~ c.id.to!string ~
                     " exited with code " ~ status.status.to!string ~ "\n" ~ tail(c.stderrLog) ~ tail(c.stdoutLog));
             }
@@ -266,11 +357,6 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
     }
     catch (Exception failure)
     {
-        foreach (i, child; children)
-        {
-            if (child is null) continue;
-            finishChild(child, run.chains[i]);
-        }
         auto error = new SamplingException(failure.msg ~ "\nRun directory: " ~ directory);
         error.chains = run.chains;
         throw error;
