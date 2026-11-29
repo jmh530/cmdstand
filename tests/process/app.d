@@ -35,6 +35,92 @@ private void checkSkippedDiagnoseInput(string root)
     assert(error.msg.startsWith("File " ~ skipped ~ " not found"), error.msg);
 }
 
+private void checkOptimizerInterruption(string root)
+{
+    import std.exception : collectException;
+    auto data = JsonFile(buildPath(root, "optimizer input.json"));
+    write(data.path, "{}");
+    OptimizeOptions invalid;
+    invalid.run.initial = JsonFile(buildPath(root, "wrong.JSON"));
+    write(invalid.run.initial.path, "{}");
+    auto rejected = collectException!InferenceException(runOptimize(thisExePath(), data, root, invalid));
+    assert(rejected !is null && rejected.msg.startsWith("Initialization file must end in .json:"));
+    assert(!rejected.run.directory.length);
+    foreach (reason; ["callback stopped the child", "Inference cancelled", "Inference timed out"])
+    {
+        OptimizeOptions options;
+        if (reason == "Inference cancelled") options.run.cancellation = new Cancellation;
+        if (reason == "Inference timed out") options.run.timeout = 100.msecs;
+        int childPid;
+        version (Windows)
+        {
+            import core.sys.windows.windows : CloseHandle, HANDLE, OpenProcess, SYNCHRONIZE,
+                                              WAIT_OBJECT_0, WaitForSingleObject;
+            HANDLE handle;
+            scope (exit) if (handle) CloseHandle(handle);
+        }
+        options.run.onStart = (const MethodRun run) {
+            auto ready = buildPath(run.directory, "child.pid");
+            auto deadline = MonoTime.currTime + 10.seconds;
+            while (!exists(ready) && MonoTime.currTime < deadline) Thread.sleep(5.msecs);
+            enforce(exists(ready), "Timed out waiting for optimizer startup");
+            childPid = readText(ready).to!int;
+            version (Windows)
+            {
+                handle = OpenProcess(SYNCHRONIZE, false, childPid);
+                enforce(handle !is null, "Could not open the live optimizer");
+            }
+            if (options.run.cancellation !is null) options.run.cancellation.cancel();
+            if (reason == "callback stopped the child") throw new Exception(reason);
+        };
+        auto error = collectException!InferenceException(runOptimize(thisExePath(), data, root, options));
+        assert(error !is null && error.msg.startsWith(reason));
+        assert(readText(error.run.stderrLog).startsWith("optimizer started"));
+        assert(exists(error.run.stdoutLog));
+        assert(!exists(buildPath(error.run.directory, "child-finished")));
+        version (Windows) assert(WaitForSingleObject(handle, 0) == WAIT_OBJECT_0);
+        else version (Posix)
+        {
+            import core.stdc.errno : errno, ECHILD;
+            import core.sys.posix.sys.wait : waitpid, WNOHANG;
+            int status;
+            assert(waitpid(childPid, &status, WNOHANG) == -1 && errno == ECHILD);
+        }
+    }
+    assert(readText(data.path) == "{}");
+}
+
+version (Posix) private void checkRetainedOptimizer(string root)
+{
+    auto actual = buildPath(root, "actual");
+    auto target = buildPath(actual, "target");
+    mkdirRecurse(target);
+    auto link = buildPath(root, "alias");
+    symlink(target, link);
+    auto parent = buildPath(link, "..", "saved");
+    auto data = JsonFile(buildPath(root, "input.json"));
+    write(data.path, "{}");
+    OptimizeOptions options;
+    options.algorithm = Optimizer.newton; // The fast-exiting fixture.
+    auto retained = runOptimize(thisExePath(), data, parent, options);
+    assert(exists(buildPath(parent, baseName(retained.directory), "stdout.log")));
+    assert(exists(buildPath(actual, "saved")) && !exists(buildPath(root, "saved")));
+
+    import core.sys.posix.sys.wait;
+    static if (is(typeof(&waitid)))
+    {
+        options.run.timeout = 1.msecs;
+        options.run.onStart = (const MethodRun run) {
+            // Observe our sole child's exit without reaping it. The runner's
+            // first poll will take place after the deadline on every host.
+            siginfo_t info;
+            enforce(waitid(idtype_t.P_ALL, 0, &info, WEXITED | WNOWAIT) == 0);
+            Thread.sleep(2.msecs);
+        };
+        runOptimize(thisExePath(), data, root, options);
+    }
+}
+
 int main(string[] args)
 {
     if (stripExtension(baseName(args[0])) == "diagnose")
@@ -46,6 +132,18 @@ int main(string[] args)
         return 0;
     }
     if (args.length > 1 && args[1] == "sample") return fakeChild(args);
+    if (args.length > 1 && args[1] == "optimize")
+    {
+        if (args.length > 2 && args[2] == "algorithm=newton") return 0;
+        import std.process : thisProcessID;
+        stderr.writeln("optimizer started");
+        stderr.flush();
+        write("pid.tmp", thisProcessID.to!string);
+        rename("pid.tmp", "child.pid");
+        Thread.sleep(30.seconds);
+        write("child-finished", "");
+        return 0;
+    }
     if (args.length == 3 && args[1] == "exit") return args[2].to!int;
     // Deterministically exercise cleanup after siblings have already exited.
     import cmdstan.sampling : finishChild;
@@ -63,6 +161,8 @@ int main(string[] args)
     environment["STAN_NUM_THREADS"] = "3";
     mkdir(root);
     scope (success) rmdirRecurse(root);
+    version (Posix) checkRetainedOptimizer(root);
+    checkOptimizerInterruption(root);
     checkSkippedDiagnoseInput(root);
     version (Windows)
     {

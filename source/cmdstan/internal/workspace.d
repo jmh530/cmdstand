@@ -6,7 +6,15 @@ import std.uuid : randomUUID;
 
 package(cmdstan) string fullPath(string path)
 {
-    return buildNormalizedPath(absolutePath(path));
+    auto absolute = absolutePath(path);
+    version (Posix)
+    {
+        import std.path : pathSplitter;
+        // The kernel follows each directory symlink before resolving a subsequent "..".
+        foreach (component; absolute.pathSplitter)
+            if (component == "..") return absolute;
+    }
+    return buildNormalizedPath(absolute);
 }
 
 // Resolve an existing directory through filesystem links, including Windows junctions.

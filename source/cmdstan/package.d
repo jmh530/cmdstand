@@ -6,5 +6,7 @@ public import cmdstan.diagnostics;
 public import cmdstan.installation;
 public import cmdstan.json;
 public import cmdstan.model;
+public import cmdstan.inference;
+public import cmdstan.optimization;
 public import cmdstan.posterior;
 public import cmdstan.sampling;
