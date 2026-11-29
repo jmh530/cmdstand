@@ -15,7 +15,7 @@ auto pathIds = fit.draws.column("path__");
 
 For one path, CmdStan returns `numDraws` draws. For multiple paths, the default importance-resampling step returns `numPsisDraws` rows, including possible repetitions. Turning off `calculateLp` or `psisResample` returns draws from the successful paths. Some `lp__` entries can be NaN with log-density evaluation disabled. `path__` gives the originating CmdStan path ID. A successful path may contribute no rows after resampling.
 
-Set `options.run.threads` on a threaded model to let CmdStan evaluate multiple paths concurrently. For different starting values, assign one existing JSON file per path to `options.initialPerPath`. Files are borrowed. To retain individual path draws and L-BFGS JSON diagnostics, set both `options.saveSinglePaths = true` and `options.run.outputDir`.
+Set `options.run.threads` on a threaded model to let CmdStan evaluate multiple paths concurrently. Set `options.run.initial` to one shared JSON file or assign one file per path to `options.initialPerPath`. CmdStanD copies the named files into the run directory so adjacent numbered files and commas in caller paths cannot change which initial values are used. To retain individual path draws and L-BFGS JSON diagnostics, set both `options.saveSinglePaths = true` and `options.run.outputDir`.
 
 ```d
 auto files = fit.savedPath(0); // With saveSinglePaths and outputDir set.

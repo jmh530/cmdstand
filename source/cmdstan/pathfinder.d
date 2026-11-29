@@ -149,7 +149,6 @@ MethodTable readPathfinderPath(string path)
 
 private string[] arguments(PathfinderOptions o)
 {
-    import std.array : join;
     auto args = ["pathfinder"];
     if (o.initialPerPath.length)
     {
@@ -187,19 +186,6 @@ private string[] arguments(PathfinderOptions o)
     {
         enforce!InferenceException(o.run.outputDir.length, "Saving individual paths requires outputDir");
         args ~= "save_single_paths=1";
-    }
-    if (o.initialPerPath.length)
-    {
-        string[] files;
-        foreach (f; o.initialPerPath)
-        {
-            import std.path : extension;
-            auto path = inputPath(f.path);
-            enforce!InferenceException(extension(path) == ".json" && (o.initialPerPath.length == 1 || !path.canFind(',')),
-                                       "Expected per-path JSON files compatible with CmdStan's comma-separated list");
-            files ~= path;
-        }
-        args ~= "init=" ~ files.join(",");
     }
     return args;
 }
@@ -258,7 +244,7 @@ MethodRun runPathfinder(string executable, JsonFile data, string outputDir, Path
 {
     enforce!InferenceException(outputDir.length, "A retained output directory is required");
     options.run.outputDir = outputDir;
-    return executeMethod(executable, data, arguments(options), options.run);
+    return executePathfinder(executable, data, options);
 }
 
 /++ Params:
@@ -271,6 +257,40 @@ MethodRun runPathfinder(string executable, JsonFile data, string outputDir, Path
 +/
 PathfinderResult pathfinder(T)(CompiledModel model, auto ref const T data, PathfinderOptions options = PathfinderOptions.init)
 {
-    auto run = executeMethod(model.executableForRun, data, arguments(options), options.run);
+    auto run = executePathfinder(model.executableForRun, data, options);
     return finishMethod!readPathfinder(run, options.run.outputDir.length != 0);
+}
+
+private MethodRun executePathfinder(T)(string executable, auto ref const T data, PathfinderOptions options)
+{
+    import std.array : join;
+    import std.file : copy;
+    import std.path : extension;
+    auto args = arguments(options);
+    auto files = options.initialPerPath;
+    if (options.run.initial.path.length)
+    {
+        enforce!InferenceException(options.run.initRadius.isNull,
+                                   "Supply either an initialization file or a radius");
+        files = [options.run.initial];
+        options.run.initial = JsonFile.init;
+    }
+    if (!files.length) return executeMethod(executable, data, args, options.run);
+
+    // Multi-path CmdStan interprets commas as separators and looks for numbered
+    // siblings before using a shared file. Supply exact private basenames.
+    string[] stage(string directory)
+    {
+        string[] names;
+        foreach (i, file; files)
+        {
+            auto path = inputPath(file.path);
+            enforce!InferenceException(extension(path) == ".json", "Expected an initialization JSON file");
+            auto name = "initial-" ~ i.to!string ~ ".json";
+            copy(path, buildPath(directory, name));
+            names ~= name;
+        }
+        return ["init=" ~ names.join(",")];
+    }
+    return executeMethod(executable, data, args, options.run, &stage);
 }
