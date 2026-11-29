@@ -734,8 +734,8 @@ void main(string[] args)
             assert(m.series(i, j) is fixedChain.column("m." ~ (i + 1).to!string ~ "." ~ (j + 1).to!string));
         }
     }
-    auto fixedFit = readSampleFit(fixedCsv);
-    auto allMatrices = fixedFit.variable("A");
+    auto importedFixedFit = readSampleFit(fixedCsv);
+    auto allMatrices = importedFixedFit.variable("A");
     assert(allMatrices.shape == [1, 2, 2, 3, 4]);
     if (args.length == 3)
         copy(fixedCsv, buildPath(o.outputDir, "fixed-draws.csv"));
