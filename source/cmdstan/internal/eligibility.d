@@ -27,6 +27,89 @@ package(cmdstan) struct StockInputs
     string reason;
 }
 
+// Recognize the variable syntax used by the pinned release rules. Literal
+// words in recipes, filenames and comments do not declare Make variables.
+private string inheritedRuleVariable(string rules, string[string] env)
+{
+    import std.algorithm : findSplit;
+    import std.regex : ctRegex, matchAll;
+    import std.string : lineSplitter;
+    enum name = "[A-Za-z_][A-Za-z_0-9.]*";
+    enum reference = `\$[({](` ~ name ~ `)(?=[)}:])`;
+    enum directive = `^[ \t]*(?:ifdef|ifndef|define)[ \t]+(` ~ name ~ `)\b`;
+    enum assignment = `^[ \t]*(?:override[ \t]+)?(` ~ name ~ `)[ \t]*[?:+]?=`;
+    foreach (line; rules.lineSplitter)
+    {
+        auto code = line.findSplit("#")[0];
+        foreach (match; code.matchAll(ctRegex!(reference ~ "|" ~ directive ~ "|" ~ assignment)))
+        {
+            foreach (i; 1 .. match.length)
+            {
+                auto variable = match[i];
+                if (variable.length && variable in env &&
+                    !["OS", "PATH", "HOME", "USER", "SHELL", "PROCESSOR_ARCHITECTURE",
+                      "PROCESSOR_ARCHITEW6432"].canFind(variable))
+                    return variable;
+            }
+        }
+    }
+    return null;
+}
+
+unittest
+{
+    enum rules = "# $(COMMENT)\nfile_$(A)_$(B):\nifdef STAN_THREADS\n" ~
+                 "override CXXFLAGS += $(COMPILE.cpp) # $(OTHER)\nendif\n";
+    assert(!inheritedRuleVariable(rules, ["_": "/usr/bin/dub", "file_": "", "COMMENT": "", "OTHER": ""]));
+    foreach (key; ["A", "B", "STAN_THREADS", "CXXFLAGS", "COMPILE.cpp"])
+        assert(inheritedRuleVariable(rules, [key: ""]) == key);
+}
+
+private string findTool(string tool, string path, string root)
+{
+    import std.array : split;
+    foreach (dir; path.split(pathSeparator))
+    {
+        version (Posix)
+        {
+            // Make and its compiler can resolve a relative entry from
+            // different working directories.
+            if (!dir.length || !isAbsolute(dir)) return null;
+        }
+        auto candidate = buildPath(dir.length && isAbsolute(dir) ? dir : buildPath(root, dir), tool);
+        if (!exists(candidate) || !isFile(candidate)) continue;
+        version (Posix)
+        {
+            import core.sys.posix.unistd : access, X_OK;
+            import std.string : toStringz;
+            if (access(candidate.toStringz, X_OK) != 0) continue;
+        }
+        return candidate;
+    }
+    return null;
+}
+
+version (Posix) unittest
+{
+    import std.conv : octal;
+    import std.file : mkdir, setAttributes, write;
+    auto root = newDirectory(null, "cmdstand-tool-");
+    scope (exit) removeArtifactDirectory(root);
+    auto bin = buildPath(root, "bin");
+    mkdir(bin);
+    auto first = buildPath(root, "g++");
+    auto second = buildPath(bin, "g++");
+    write(first, "");
+    write(second, "");
+    setAttributes(first, octal!600);
+    setAttributes(second, octal!700);
+    auto path = root ~ ":" ~ bin;
+    assert(findTool("g++", path, root) == second);
+    setAttributes(first, octal!700);
+    assert(findTool("g++", path, root) == first);
+    assert(!findTool("g++", ".:" ~ path, root));
+}
+
 package(cmdstan) StockInputs stockInputs(string root, string release, CompileOptions options)
 {
     string expected;
@@ -53,15 +136,8 @@ package(cmdstan) StockInputs stockInputs(string root, string release, CompileOpt
         {
             auto bytes = read(buildPath(root, file));
             rules.put(bytes.sha256Of[]);
-            // Reject inherited overrides of variables used by these rules.
-            // Stock host inputs are covered by the environment digest below.
-            import std.algorithm : splitter;
-            import std.ascii : isAlphaNum;
-            foreach (word; (cast(string) bytes).splitter!(c => !isAlphaNum(c) && c != '_'))
-                if (word.length && word in env &&
-                    !["OS", "PATH", "HOME", "USER", "SHELL", "PROCESSOR_ARCHITECTURE",
-                      "PROCESSOR_ARCHITEW6432"].canFind(word))
-                    return StockInputs(null, "Make override: " ~ word);
+            if (auto variable = inheritedRuleVariable(cast(string) bytes, env))
+                return StockInputs(null, "Make override: " ~ variable);
         }
         if (rules.finish.toHexString != expected)
             return StockInputs(null, "Modified CmdStan Make rules");
@@ -85,7 +161,6 @@ package(cmdstan) StockInputs stockInputs(string root, string release, CompileOpt
         // a tool. These stamps are best effort, not binary content hashes.
         version (Windows) enum tools = [defaultMake ~ ".exe", stockCxx ~ ".exe"];
         else enum tools = [defaultMake, stockCxx];
-        import std.array : split;
         import std.conv : to;
         void addTool(string path)
         {
@@ -98,16 +173,7 @@ package(cmdstan) StockInputs stockInputs(string root, string release, CompileOpt
         else addTool(buildPath(root, "bin", "stanc"));
         foreach (tool; tools)
         {
-            string found;
-            foreach (dir; environment.get("PATH", "").split(pathSeparator))
-            {
-                auto candidate = buildPath(dir.length && isAbsolute(dir) ? dir : buildPath(root, dir), tool);
-                if (exists(candidate) && isFile(candidate))
-                {
-                    found = candidate;
-                    break;
-                }
-            }
+            auto found = findTool(tool, environment.get("PATH", ""), root);
             if (!found.length) return StockInputs(null, "Cannot locate stock build tool: " ~ tool);
             addTool(found);
         }
