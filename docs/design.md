@@ -78,6 +78,8 @@ For sampling, a fit-level variable owns descriptors pointing into the per-chain 
 
 The Bernoulli CSV fixture is chain 1 from the CmdStan 2.39.0 integration run using the release's Bernoulli model and data, seed 12345, zero initialization, 100 warmup iterations, 31 sampling iterations, thinning by two and 17 significant digits. The two file paths and trailing whitespace were normalized. The cross-interface test compares every saved sampling column with CmdStanPy.
 
+The bundled Bernoulli example uses the declarations and likelihood of the upstream example. It leaves the uniform prior implicit. The original CmdStan copyright notice accompanies the model. [Upstream model](https://github.com/stan-dev/cmdstan/blob/v2.40.0/examples/bernoulli/bernoulli.stan) · [Third-party license](../examples/bernoulli/LICENSE)
+
 `tests/fixtures/bernoulli-summary-2.40.0.csv` is the output of CmdStan 2.40.0 on Linux from `stansummary --sig_figs=17 --csv_filename=tests/fixtures/bernoulli-summary-2.40.0.csv tests/fixtures/bernoulli-2.39.0.csv`.
 
 ## Reusing fitted parameter files

@@ -14,7 +14,21 @@ The example compiles the included model, samples two chains and prints the first
 
 For a hierarchical logistic regression with partial pooling, run `dub run --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan`. It tunes adaptation, reports per-chain divergences and maximum-depth hits, and calculates a probability difference by pairing two groups at each draw.
 
-Generate the core API reference locally with `dub build --build=docs`; open the module pages under `docs/`, for example `sampling.html` or `posterior.html`. The project uses semantic versioning. During the 0.x series a minor release may change public APIs. Patch releases are intended for compatible fixes.
+Generate the core API reference locally with `dub build --build=docs`; open `docs/package.html` for links to model operations and result types. The project uses semantic versioning. During the 0.x series a minor release may change public APIs. Patch releases are intended for compatible fixes.
+
+### Choose a workflow
+
+| Task | D entry point | Result |
+| --- | --- | --- |
+| Sample or simulate from fixed parameters | `model.sample` | Chains with separate saved warmup and sampling phases. [Sampler guide](docs/sampling.md) |
+| Summarize an HMC fit | `fit.samplerDiagnostics`, `stan.summary` | Native per-chain diagnostics and an upstream summary table for retained CSV files. |
+| Find a mode | `model.optimize` | Final constrained estimates, termination status and optional iteration history. |
+| Predict from earlier draws | `model.generateQuantities` | One generated table per fitted input, preserving row order. [Prediction example](examples/predict/app.d) |
+| Fit a variational approximation | `model.variational` | A transformed location and a separate table of approximate draws. |
+| Draw from Pathfinder | `model.pathfinder` | Approximate draws with path IDs and optional per-path artifacts. [Pathfinder guide](docs/pathfinder.md) |
+| Draw around a fitted mode | `model.laplace` | Approximate draws using the mode's Jacobian convention. [Laplace guide](docs/laplace.md) |
+
+To compare four inference methods on the same observations, run `dub run --root=examples/inference-methods -- examples/bernoulli/bernoulli.stan`. [Runnable example](examples/inference-methods/README.md)
 
 ## Start with files
 
@@ -357,17 +371,6 @@ See the [Pathfinder guide](docs/pathfinder.md) for single-path and multi-path ap
 
 The [Laplace guide](docs/laplace.md) shows how to draw around a fitted mode, use a saved optimizer CSV and select a matching Jacobian setting.
 
-## Development
-
-- `dub test` runs fixture, discovery, and data tests.
-- `dub test :mir` runs the optional ndslice adapter tests from the repository root.
-- `dub run --root=tests/process` exercises subprocess scheduling and cleanup without CmdStan.
-- With `CMDSTAN` set, run `dub run --root=tests/integration -- examples/bernoulli/bernoulli.stan` from the repository root.
-- An additional empty output parent argument makes the integration suite export D-decoded columns. Run `python tests/cross_interface/check.py OUTPUT_PARENT` with CmdStanPy 1.3.2 installed to compare them independently.
-- `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
-
-See [design](docs/design.md) and [roadmap](ROADMAP.md). Code is licensed under BSD-3-Clause. Stan is a registered trademark of NumFOCUS.
-
 ## Posterior predictions
 
 A saved sampling fit can supply parameter draws to a new generated quantities block. Set `SampleOptions.outputDir` before sampling to keep the fitted CSVs. To use files from a previous session, pass an ordered list of CSV paths or call `readSampleFit` on them. A transient fit keeps the numerical draws in memory and releases its files.
@@ -387,3 +390,14 @@ The prediction model must accept the original parameters in the same declaration
 ```sh
 dub run --root=examples/predict -- examples/predict/predict.stan chain1.csv chain2.csv
 ```
+
+## Development
+
+- `dub test` runs fixture, discovery, and data tests.
+- `dub test :mir` runs the optional ndslice adapter tests from the repository root.
+- `dub run --root=tests/process` exercises subprocess scheduling and cleanup without CmdStan.
+- With `CMDSTAN` set, run `dub run --root=tests/integration -- examples/bernoulli/bernoulli.stan` from the repository root.
+- An additional empty output parent argument makes the integration suite export D-decoded columns. Run `python tests/cross_interface/check.py OUTPUT_PARENT` with CmdStanPy 1.3.2 installed to compare them independently.
+- `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
+
+See [design](docs/design.md) and [roadmap](ROADMAP.md). Code is licensed under BSD-3-Clause. Stan is a registered trademark of NumFOCUS.

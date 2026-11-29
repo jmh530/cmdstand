@@ -11,6 +11,7 @@
       $(LI $(LINK2 optimization.html, Optimization), $(LINK2 variational.html, ADVI),
            $(LINK2 pathfinder.html, Pathfinder) and $(LINK2 laplace.html, standalone Laplace approximation).)
       $(LI $(LINK2 inference.html, Method process settings), cancellation and retained artifacts.)
+      $(LI $(LINK2 generated_quantities.html, Standalone generated quantities) for posterior predictions.)
     )
 +/
 module cmdstan;
