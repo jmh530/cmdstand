@@ -30,6 +30,15 @@ private void checkSourceRecords(CmdStan stan, string root)
     mkdir(second);
     std.file.write(source, "functions {\n#include middle.stan\n}\ngenerated quantities { real value = f(); }");
     std.file.write(middle, "#include leaf.stan\n");
+    version (Posix)
+    {
+        auto aliasDir = buildPath(root, "alias");
+        mkdir(aliasDir);
+        symlink(first, buildPath(aliasDir, "link"));
+        std.file.write(buildPath(aliasDir, "record.stan"), "generated quantities { real wrong = -1; }");
+        // The physical parent of the link target is root, which contains the real model.
+        source = buildPath(aliasDir, "link", "..", "record.stan");
+    }
     auto leaf = buildPath(first, "leaf.stan");
     std.file.write(leaf, "real f() { return 1; }\n");
     auto modified = SysTime.fromUnixTime(1_600_000_000);
@@ -38,6 +47,9 @@ private void checkSourceRecords(CmdStan stan, string root)
     CompileOptions options;
     options.cacheDir = buildPath(root, "include cache");
     options.includePaths = [first, second];
+    auto info = stan.modelInfo(source, options.includePaths);
+    assert(info["included_files"].array.length == 2);
+    assert(info["generated quantities"]["value"]["type"].str == "real");
     JSONValue compileRecord(double expected, bool fresh = true)
     {
         auto model = stan.compile(source, options);
@@ -88,7 +100,7 @@ private void checkSourceRecords(CmdStan stan, string root)
     assert(rebuildReason(stan, source, options, recordFile).length);
     auto reversed = compileRecord(3);
     assert(edited["sourceSha256"] != reversed["sourceSha256"]);
-    assert(reversed["includePaths"] == JSONValue([root, second, first]));
+    assert(reversed["includePaths"] == JSONValue([dirName(source), second, first]));
 
     std.file.write(recordFile, "{");
     assert(rebuildReason(stan, source, options, recordFile).length);
@@ -441,6 +453,8 @@ void main(string[] args)
         rmdirRecurse(error.directory);
     }
     std.file.write(broken, "functions {\n#include missing-helper.stan\n}\n");
+    try { stan.modelInfo(broken); assert(0, "metadata accepted a missing include"); }
+    catch (CompilationException error) { assert(error.msg.canFind("missing-helper.stan")); }
     try { stan.compile(broken); assert(0, "missing include was accepted"); }
     catch (CompilationException error)
     {

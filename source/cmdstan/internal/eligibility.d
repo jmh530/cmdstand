@@ -3,13 +3,13 @@ module cmdstan.internal.eligibility;
 
 import cmdstan.installation : CmdStan, CompileOptions;
 import cmdstan.internal.buildrecord : buildInputs, comparableSettings, defaultMake, prepareSource;
-import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory;
+import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
 import std.algorithm : canFind, sort;
 import std.digest : toHexString;
 import std.digest.sha : SHA256, sha256Of;
 import std.file : DirEntry, exists, isFile, read, readText;
 import std.json : JSONType, JSONValue, parseJSON;
-import std.path : buildPath, extension, isAbsolute, pathSeparator;
+import std.path : absolutePath, buildPath, extension, isAbsolute, pathSeparator;
 import std.process : environment;
 
 version (OSX) private enum stockCxx = "clang++";
@@ -190,7 +190,7 @@ package(cmdstan) string rebuildReason(CmdStan stan, string source, CompileOption
     {
         version (Windows) enum suffix = ".exe";
         else enum suffix = "";
-        source = fullPath(source);
+        source = absolutePath(source);
         import std.exception : enforce;
         enforce(extension(source) == ".stan", "Expected a Stan source file");
         auto directory = newDirectory(options.stagingRoot, "cmdstand-check-");

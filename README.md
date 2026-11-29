@@ -220,6 +220,8 @@ This runs four chains, two at a time, with up to three Stan threads per active c
 
 ### Models with Stan includes
 
+Use `stan.modelInfo("model.stan")` to check syntax and types before compiling C++. The returned stanc JSON describes inputs, parameters, transformed parameters, generated quantities and included files. For example, `info["parameters"]["theta"]["dimensions"].integer` is zero for a scalar. Pass an array of include directories as the second argument to use the same search order as compilation.
+
 If `models/survey.stan` contains `#include helpers/centered.stan`, put the helper at `models/helpers/centered.stan` and call `stan.compile("models/survey.stan")` as usual. For shared libraries, add directories in the order you want them searched:
 
 ```d

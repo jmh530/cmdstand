@@ -21,15 +21,10 @@ package(cmdstan) struct PreparedSource
     string[] includePaths;
 }
 
-package(cmdstan) PreparedSource prepareSource(string stanc, string source, string directory,
-                                             string log, CompileOptions options)
+package(cmdstan) string[] sourceIncludePaths(const(string)[] includePaths)
 {
-    import std.digest : digest, toHexString;
-    import std.digest.sha : SHA256;
-    import std.json : parseJSON;
-    auto infoPath = buildPath(directory, "model-info.json");
     string[] paths = ["."];
-    foreach (path; options.includePaths)
+    foreach (path; includePaths)
     {
         enforce!CompilationException(path.length, "Empty Stan include directory");
         // Let the filesystem resolve .. after following directory symlinks.
@@ -38,21 +33,39 @@ package(cmdstan) PreparedSource prepareSource(string stanc, string source, strin
             "Expected a Stan include directory with no comma in its path: " ~ resolved);
         paths ~= resolved;
     }
-    auto includeFlag = "--include-paths=" ~ paths.join(",");
-    void runStanc(string[] flags, string destination)
-    {
-        auto output = File(destination, "wb");
-        auto err = File(log, "ab");
-        auto status = wait(spawnProcess([stanc] ~ flags ~ [includeFlag, source],
-            stdin, output, err, null, Config.none, dirName(source)));
-        enforce!CompilationException(status == 0, "stanc exited with code " ~ status.to!string);
-    }
-    runStanc(["--info"], infoPath);
-    auto info = parseJSON(readText(infoPath));
+    return paths;
+}
+
+private void runStanc(string stanc, string source, string[] paths, string[] flags,
+                      string destination, string log)
+{
+    auto output = File(destination, "wb");
+    auto err = File(log, "ab");
+    auto status = wait(spawnProcess([stanc] ~ flags ~ ["--include-paths=" ~ paths.join(","), source],
+        stdin, output, err, null, Config.none, dirName(source)));
+    enforce!CompilationException(status == 0, "stanc exited with code " ~ status.to!string);
+}
+
+package(cmdstan) JSONValue inspectSource(string stanc, string source, string[] paths,
+                                         string directory, string log)
+{
+    import std.json : parseJSON;
+    auto infoPath = buildPath(directory, "model-info.json");
+    runStanc(stanc, source, paths, ["--info"], infoPath, log);
+    return parseJSON(readText(infoPath));
+}
+
+package(cmdstan) PreparedSource prepareSource(string stanc, string source, string directory,
+                                             string log, CompileOptions options)
+{
+    import std.digest : digest, toHexString;
+    import std.digest.sha : SHA256;
+    auto paths = sourceIncludePaths(options.includePaths);
+    auto info = inspectSource(stanc, source, paths, directory, log);
     auto stem = modelStem(baseName(source)[0 .. $ - ".stan".length]);
     auto staged = buildPath(directory, stem ~ ".stan");
     if ("included_files" in info.object && info["included_files"].array.length)
-        runStanc(["--auto-format", "--canonicalize=includes"], staged);
+        runStanc(stanc, source, paths, ["--auto-format", "--canonicalize=includes"], staged, log);
     else
         copy(source, staged);
     paths[0] = dirName(source);

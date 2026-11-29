@@ -13,6 +13,7 @@ import std.array : split;
 import std.conv : to;
 import std.exception : basicExceptionCtors, enforce;
 import std.file;
+import std.json : JSONValue;
 import std.path : absolutePath, baseName, buildPath, dirName, expandTilde, extension;
 import std.process : Config, ProcessException, environment, execute, spawnProcess, wait;
 import std.stdio : File, stdin;
@@ -98,6 +99,35 @@ struct CmdStan
     }
 
     /++ Params:
+            source = Existing Stan program to check with the installation's stanc compiler.
+            includePaths = Optional directories searched for includes, after the model directory.
+        Returns: Owned stanc --info JSON. CmdStan 2.39 and 2.40 describe inputs,
+            parameters, transformed parameters and generated quantities by name, type
+            and number of dimensions. Data-dependent sizes are determined at runtime.
+            A successful check requires no C++ compilation.
+        Throws: CompilationException for an invalid source, include path, or stanc failure.
+            Compiler diagnostics are included in the message. The check removes
+            its temporary files and leaves the exception directory empty.
+            File errors can propagate.
+    +/
+    JSONValue modelInfo(string source, const(string)[] includePaths = null) const
+    {
+        import cmdstan.internal.buildrecord : inspectSource, sourceIncludePaths;
+        source = absolutePath(source);
+        enforce!CompilationException(root.length && exists(source) && isFile(source) && extension(source) == ".stan",
+                                     "Expected an installation and a Stan source file: " ~ source);
+        auto paths = sourceIncludePaths(includePaths);
+        auto directory = newDirectory(null, "cmdstand-info-");
+        scope (exit) removeArtifactDirectory(directory);
+        auto log = buildPath(directory, "stanc.log");
+        try { return inspectSource(buildPath(root, "bin", "stanc" ~ suffix), source, paths, directory, log); }
+        catch (Exception e)
+        {
+            throw new CompilationException(source ~ ": " ~ e.msg ~ (exists(log) ? "\n" ~ tail(log) : ""));
+        }
+    }
+
+    /++ Params:
             source = Existing .stan file. Its directory is searched first for includes.
             options = Build settings and optional cache directory. With cacheDir set,
                 reuse a matching stock build unless forceRebuild is true.
@@ -111,7 +141,7 @@ struct CmdStan
     {
         import std.digest.sha : sha256Of;
         import std.digest : toHexString;
-        source = fullPath(source);
+        source = absolutePath(source);
         enforce!CompilationException(exists(source) && isFile(source) && extension(source) == ".stan",
                                      "Expected a Stan source file: " ~ source);
         auto directory = newDirectory(options.stagingRoot, "cmdstand-");
