@@ -19,11 +19,56 @@ class StanDataException : Exception
 /// An existing, caller-owned Stan JSON file.
 struct JsonFile { string path; }
 
+/// A multidimensional numeric field read by logical index during serialization.
+/// Construct it with `asStanArray`.
+struct StanArray(T)
+{
+    private T source;
+    private alias Shape = Unqual!(typeof(source.shape));
+    static assert(is(Shape == size_t[N], size_t N) && Shape.length > 0,
+        "Expected a positive-rank size_t[N] shape");
+    private alias ReadOnly = const(T);
+    private alias Element = typeof(ReadOnly.init[Shape.init]);
+    static assert(isIntegral!Element || isFloatingPoint!Element || isBoolean!Element,
+        "Expected numeric elements accessible by a size_t[N] index");
+}
+
+/++ Params:
+        T = Container exposing `size_t[N] shape` for a positive compile-time rank
+            and read-only indexing with a `size_t[N]` coordinate. Its elements
+            must be real floating-point numbers, integers or booleans.
+        source = Container to use as a field of named Stan data.
+    Returns: A `StanArray!T` holding the container by value. For a view this
+        copies its descriptor and borrows its storage. Keep the elements valid
+        until serialization completes. The writer visits logical coordinates
+        with the last index varying fastest and does not pack a temporary array.
++/
+StanArray!T asStanArray(T)(T source)
+{
+    return StanArray!T(source);
+}
+
+///
+unittest
+{
+    import std.array : appender;
+    struct Matrix
+    {
+        double[] columns;
+        size_t[2] shape;
+        double opIndex(size_t[2] ij) const { return columns[ij[1] * shape[0] + ij[0]]; }
+    }
+    auto matrix = Matrix([1, 4, 2, 5, 3, 6], [2, 3]);
+    auto sink = appender!string;
+    writeStanJson(sink, ["X": matrix.asStanArray]);
+    assert(sink.data == `{"X":[[1,2,3],[4,5,6]]}`);
+}
+
 /++ Params:
         Sink = Character output range.
         T = Struct with named fields, string-keyed associative array, or JSONValue object.
         sink = Destination for the JSON characters.
-        data = Named values. Numeric arrays must be rectangular.
+        data = Named values. Native arrays and `asStanArray` fields must be rectangular.
     Returns: Writes a single JSON object to sink.
     Throws: StanDataException for unsupported JSON values or ragged arrays.
 +/
@@ -33,7 +78,8 @@ if (!isSomeString!Sink)
     static if (is(T == JSONValue))
         enforce!StanDataException(data.type == JSONType.object, "Stan data requires a named object");
     else
-        static assert(is(T == struct) || isAssociativeArray!T, "Stan data requires a named object");
+        static assert((is(T == struct) && !isInstanceOf!(StanArray, Unqual!T)) ||
+                      isAssociativeArray!T, "Stan data requires a named object");
     size_t[] shape;
     writeValue(sink, data, "$", shape, 0);
 }
@@ -234,6 +280,28 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
             writeValue(sink, item, path, shape, depth + 1);
         }
         put(sink, ']');
+    }
+    else static if (isInstanceOf!(StanArray, Unqual!T))
+    {
+        auto lengths = value.source.shape;
+        size_t[lengths.length] index;
+        foreach (axis, length; lengths)
+            extent(shape, depth + axis, length, path);
+        extent(shape, depth + lengths.length, size_t.max, path);
+        void writeAxis(size_t axis)()
+        {
+            put(sink, '[');
+            foreach (i; 0 .. lengths[axis])
+            {
+                if (i) put(sink, ',');
+                index[axis] = i;
+                static if (axis + 1 == lengths.length)
+                    writeValue(sink, value.source[index], path, shape, depth + lengths.length);
+                else writeAxis!(axis + 1)();
+            }
+            put(sink, ']');
+        }
+        writeAxis!0();
     }
     else static if (is(T == struct) || isAssociativeArray!T)
     {
