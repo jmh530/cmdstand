@@ -1,12 +1,14 @@
 /// File-oriented sampling and in-memory fits.
 module cmdstan.sampling;
 
+public import cmdstan.hmc : AdaptOptions, HmcOptions, Metric, Sampler;
+import cmdstan.hmc : prepareMetrics, realArg, samplerArgs, validateHmc;
 import cmdstan.csv : ChainDraws, readSampleCsv;
 import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory;
 import cmdstan.json : JsonFile, writeStanJson;
 import core.atomic : atomicLoad, atomicStore;
 import core.thread : Thread;
-import core.time : msecs;
+import core.time : Duration, MonoTime, msecs;
 import std.conv : to;
 import std.exception : enforce, basicExceptionCtors;
 import std.file : exists, isFile, mkdir, rmdirRecurse;
@@ -15,6 +17,7 @@ import std.process : Pid, ProcessException, spawnProcess, wait, kill, Config;
 import std.random : uniform;
 import std.stdio : File, stdin;
 import std.traits : isArray, Unqual;
+import std.typecons : Nullable;
 
 class SamplingException : Exception
 {
@@ -45,9 +48,46 @@ struct SampleOptions
     /// Maximum threads per chain process, from 1 (default) to int.max.
     /// Values above one require a model compiled with Stan thread support.
     uint threadsPerChain = 1;
+    /// Optional distinct CmdStan chain IDs in launch order, from 0 to int.max.
+    /// An empty list uses 1 through chains.
+    uint[] chainIds;
+    /// Optional radius of random initialization on the unconstrained scale.
+    /// Zero initializes all parameters at zero. Mutually exclusive with zeroInit and initial files.
+    Nullable!double initRadius;
+    /// Sampling algorithm. CmdStan's default uses adaptive NUTS.
+    Sampler sampler;
+    /// HMC tuning parameters. Leave empty for fixed-parameter sampling.
+    HmcOptions hmc;
+    /// Output significant digits, from 0 to 18, or -1 for the platform default.
+    int sigFigs = 17;
+    /// CmdStan iteration reporting interval written to each chain's stdout log. Zero disables it.
+    uint refresh;
+    /// Maximum wall time for all chains, including queuing, from the start of process
+    /// supervision. Zero disables the timeout. A timeout stops and reaps active chains.
+    Duration timeout;
+    /// Optional callback on the supervising thread. Set refresh to a positive
+    /// number to include iteration reports. Return promptly to allow supervision.
+    void delegate(SampleProgress) onProgress;
 }
 
 enum ChainState { queued, running, succeeded, failed, cancelled }
+
+/// Source of a progress notification.
+enum SampleMessage { state, stdout, stderr }
+
+/// Notification for one chain. Output arrives as ordered byte chunks within each
+/// stream; chunks may split lines or UTF-8 characters. The text remains valid
+/// after the callback. State notifications have empty text. On failure the
+/// exception contains the authoritative final states, including queued siblings.
+struct SampleProgress
+{
+    uint chainId;
+    ChainState state;
+    SampleMessage source;
+    string text;
+    /// Wall time since this chain was launched, including polling latency.
+    Duration elapsed;
+}
 
 struct ChainRun
 {
@@ -56,6 +96,11 @@ struct ChainRun
     int exitCode;
     string csv, stdoutLog, stderrLog;
     string[] argv;
+    /// Adapted metric JSON when saveMetric is requested, otherwise empty.
+    string metricFile;
+    /// Observed process wall time, zero for chains that did not start.
+    Duration elapsed;
+    private MonoTime started;
 }
 
 struct SampleRun
@@ -69,8 +114,8 @@ struct SampleRun
         executable = Existing compiled model.
         data = Existing Stan JSON file, owned by the caller.
         outputDir = Parent directory for a new retained run directory.
-        options = Sampling configuration. Chain IDs start at one.
-    Returns: Artifact paths and process metadata for all chains in ID order.
+        options = Sampling configuration. By default chain IDs start at one.
+    Returns: Artifact paths and process metadata for all chains in launch order.
     Throws: SamplingException for invalid options, cancellation, or child failure.
 +/
 SampleRun runSample(string executable, JsonFile data, string outputDir, SampleOptions options = SampleOptions.init)
@@ -83,11 +128,11 @@ SampleRun runSample(string executable, JsonFile data, string outputDir, SampleOp
         executable = Existing compiled model.
         data = Caller-owned Stan data file.
         outputDir = Parent directory for a new retained run.
-        options = Sampling configuration. zeroInit must be false.
+        options = Sampling configuration. Leave zeroInit false and initRadius unset.
         initial = One file shared across chains, or exactly one file per chain
             in launch order. Names must end in .json. Relative paths start at
             the caller's working directory.
-    Returns: Retained artifacts and process metadata in chain ID order.
+    Returns: Retained artifacts and process metadata in launch order.
     Throws: SamplingException for invalid options, missing files, cancellation
         or a failed child. The caller retains ownership of all input files.
 +/
@@ -108,7 +153,8 @@ private SampleRun runFiles(string executable, JsonFile data, string outputDir, S
 
 private string[] initialPaths(I)(auto ref const I initial, SampleOptions o, string directory)
 {
-    enforce!SamplingException(!o.zeroInit, "Explicit initialization conflicts with zeroInit");
+    enforce!SamplingException(!o.zeroInit && o.initRadius.isNull,
+                              "Explicit initialization conflicts with zeroInit or initRadius");
     static if (isArray!I)
     {
         enforce!SamplingException(initial.length == o.chains, "Expected one initialization per chain");
@@ -149,19 +195,39 @@ private void validate(string exe, JsonFile data, SampleOptions o)
                               "threadsPerChain must be between 1 and int.max");
     enforce!SamplingException(o.chains <= int.max && o.samples <= int.max &&
                               o.warmup <= int.max && o.thin <= int.max, "Counts exceed CmdStan integer range");
+    if (o.chainIds.length)
+    {
+        enforce!SamplingException(o.chainIds.length == o.chains, "Expected one ID per chain");
+        bool[uint] seen;
+        foreach (id; o.chainIds)
+        {
+            enforce!SamplingException(id <= int.max && id !in seen, "Expected distinct nonnegative CmdStan chain IDs");
+            seen[id] = true;
+        }
+    }
+    import std.math : isFinite;
+    enforce!SamplingException(o.initRadius.isNull || (!o.zeroInit && o.initRadius.get >= 0 &&
+        o.initRadius.get.isFinite), "initRadius must be finite, nonnegative, and used without zeroInit");
+    enforce!SamplingException(o.sigFigs >= -1 && o.sigFigs <= 18, "sigFigs must be between -1 and 18");
+    enforce!SamplingException(o.refresh <= int.max, "refresh exceeds CmdStan integer range");
+    enforce!SamplingException(o.timeout >= Duration.zero, "timeout cannot be negative");
+    validateHmc(o.sampler, o.hmc, o.chains, o.warmup);
 }
 
 private string[] command(string exe, string data, string csv, SampleOptions o, uint id, uint seed,
-                         string[] paths)
+                         string[] paths, size_t index)
 {
     auto args = [exe, "sample", "num_samples=" ~ o.samples.to!string,
                  "num_warmup=" ~ o.warmup.to!string, "thin=" ~ o.thin.to!string,
-                 o.saveWarmup ? "save_warmup=1" : "save_warmup=0", "id=" ~ id.to!string,
-                 "random", "seed=" ~ seed.to!string, "data", "file=" ~ data];
+                 o.saveWarmup ? "save_warmup=1" : "save_warmup=0"];
+    args ~= samplerArgs(o.sampler, o.hmc, index);
+    args ~= ["id=" ~ id.to!string, "random", "seed=" ~ seed.to!string, "data", "file=" ~ data];
     if (o.zeroInit) args ~= "init=0";
+    if (!o.initRadius.isNull) args ~= "init=" ~ realArg(o.initRadius.get);
     if (o.threadsPerChain > 1) args ~= "num_threads=" ~ o.threadsPerChain.to!string;
-    if (paths.length) args ~= "init=" ~ paths[paths.length == 1 ? 0 : id - 1];
-    return args ~ ["output", "file=" ~ csv, "sig_figs=17", "refresh=0", "save_cmdstan_config=1"];
+    if (paths.length) args ~= "init=" ~ paths[paths.length == 1 ? 0 : index];
+    return args ~ ["output", "file=" ~ csv, "sig_figs=" ~ o.sigFigs.to!string,
+                   "refresh=" ~ o.refresh.to!string, "save_cmdstan_config=1"];
 }
 
 version (Windows)
@@ -175,20 +241,61 @@ version (Windows)
 }
 else private import std.process : pollChild = tryWait;
 
+private struct LogOffsets { ulong stdout, stderr; }
+
+// Take independent snapshots from the spool files. Active children never wait
+// for the callback to drain a pipe. Bound work on each live poll for fairness.
+private void reportLog(void delegate(SampleProgress) notify, const ref ChainRun chain,
+                       SampleMessage source, string path, ref ulong offset, bool finished)
+{
+    import std.algorithm : min;
+    import std.file : getSize;
+    auto end = getSize(path);
+    if (end <= offset) return;
+    if (!finished) end = offset + min(end - offset, 64 * 1024UL);
+    auto log = File(path, "rb");
+    log.seek(cast(long)offset);
+    ubyte[8192] buffer = void;
+    while (offset < end)
+    {
+        auto bytes = log.rawRead(buffer[0 .. cast(size_t) min(end - offset, buffer.length)]);
+        if (!bytes.length) break;
+        offset += bytes.length;
+        notify(SampleProgress(chain.id, chain.state, source, cast(string)bytes.idup, chain.elapsed));
+    }
+}
+
 private SampleRun executeChains(string exe, string data, string directory, SampleOptions o, string[] paths)
 {
     SampleRun run;
     run.directory = directory;
     run.seed = o.seed ? o.seed : uniform!"[]"(1u, uint.max);
     run.chains.length = o.chains;
-    foreach (i, ref c; run.chains) c.id = cast(uint)i + 1;
+    foreach (i, ref c; run.chains) c.id = o.chainIds.length ? o.chainIds[i] : cast(uint)i + 1;
     Pid[] children = new Pid[o.chains];
+    auto started = MonoTime.currTime;
+    auto nextUpdate = started;
+    LogOffsets[] offsets;
+    if (o.onProgress !is null) offsets.length = o.chains;
     size_t next, active;
+    void checkDeadline()
+    {
+        enforce!SamplingException(o.cancellation is null || !o.cancellation.cancelled, "Sampling cancelled");
+        enforce!SamplingException(o.timeout == Duration.zero || MonoTime.currTime - started < o.timeout,
+                                  "Sampling timed out");
+    }
+    scope (failure) foreach (i, child; children)
+    {
+        if (child is null) continue;
+        finishChild(child, run.chains[i]);
+        run.chains[i].elapsed = MonoTime.currTime - run.chains[i].started;
+    }
     try
     {
+        o.hmc.metricFiles = prepareMetrics(o.hmc, directory);
         while (next < o.chains || active)
         {
-            enforce!SamplingException(o.cancellation is null || !o.cancellation.cancelled, "Sampling cancelled");
+            checkDeadline();
             while (next < o.chains && active < o.parallelChains)
             {
                 auto c = &run.chains[next];
@@ -198,25 +305,45 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
                 c.csv = buildPath(cwd, "draws.csv");
                 c.stdoutLog = buildPath(cwd, "stdout.log");
                 c.stderrLog = buildPath(cwd, "stderr.log");
-                c.argv = command(exe, data, c.csv, o, c.id, run.seed, paths);
+                c.argv = command(exe, data, c.csv, o, c.id, run.seed, paths, next);
+                if (o.hmc.adapt.saveMetric) c.metricFile = buildPath(cwd, "draws_metric.json");
                 auto outFile = File(c.stdoutLog, "wb");
                 auto errFile = File(c.stderrLog, "wb");
                 children[next] = spawnProcess(c.argv, stdin, outFile, errFile,
                                               ["STAN_NUM_THREADS": o.threadsPerChain.to!string], Config.none, cwd);
+                c.started = MonoTime.currTime;
                 c.state = ChainState.running;
                 ++active;
                 ++next;
+                if (o.onProgress !is null)
+                    o.onProgress(SampleProgress(c.id, c.state));
+                checkDeadline();
             }
+            auto now = MonoTime.currTime;
+            bool report = o.onProgress !is null && now >= nextUpdate;
+            if (report) nextUpdate = now + 100.msecs;
             foreach (i, ref child; children[0 .. next])
             {
                 if (child is null) continue;
                 auto status = pollChild(child);
-                if (!status.terminated) continue;
-                child = null;
-                --active;
                 auto c = &run.chains[i];
-                c.exitCode = status.status;
-                c.state = status.status ? ChainState.failed : ChainState.succeeded;
+                if (!status.terminated && !report) continue;
+                c.elapsed = now - c.started;
+                if (status.terminated)
+                {
+                    child = null;
+                    --active;
+                    c.exitCode = status.status;
+                    c.state = status.status ? ChainState.failed : ChainState.succeeded;
+                }
+                if (o.onProgress !is null)
+                {
+                    reportLog(o.onProgress, *c, SampleMessage.stdout, c.stdoutLog, offsets[i].stdout, status.terminated);
+                    reportLog(o.onProgress, *c, SampleMessage.stderr, c.stderrLog, offsets[i].stderr, status.terminated);
+                    if (status.terminated)
+                        o.onProgress(SampleProgress(c.id, c.state, SampleMessage.state, "", c.elapsed));
+                }
+                if (!status.terminated) continue;
                 enforce!SamplingException(status.status == 0, "Chain " ~ c.id.to!string ~
                     " exited with code " ~ status.status.to!string ~ "\n" ~ tail(c.stderrLog) ~ tail(c.stdoutLog));
             }
@@ -225,11 +352,6 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
     }
     catch (Exception failure)
     {
-        foreach (i, child; children)
-        {
-            if (child is null) continue;
-            finishChild(child, run.chains[i]);
-        }
         auto error = new SamplingException(failure.msg ~ "\nRun directory: " ~ directory);
         error.chains = run.chains;
         throw error;
@@ -461,6 +583,8 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
 package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOptions o,
                                   auto ref const I initial)
 {
+    enforce!SamplingException(!o.hmc.adapt.saveMetric || o.outputDir.length,
+                              "Saving adapted metric files requires outputDir");
     auto directory = newDirectory(o.outputDir, "run-");
     JsonFile input;
     string[] paths;
@@ -484,7 +608,8 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
         auto draws = readSampleCsv(c.csv);
         enforce!SamplingException(draws.chainId == c.id &&
             draws.sampleCount == 1 + (o.samples - 1) / o.thin &&
-            draws.warmupCount == (o.saveWarmup && o.warmup ? 1 + (o.warmup - 1) / o.thin : 0),
+            draws.warmupCount == (o.sampler != Sampler.fixedParam && o.saveWarmup && o.warmup ?
+                                  1 + (o.warmup - 1) / o.thin : 0),
             "Unexpected chain ID or draw counts in " ~ c.csv);
         fit.append(draws, c.csv);
     }
