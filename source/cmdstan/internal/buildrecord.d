@@ -11,6 +11,9 @@ import std.path : absolutePath, baseName, buildPath, dirName;
 import std.process : Config, spawnProcess, wait;
 import std.stdio : File, stdin;
 
+version (Windows) package(cmdstan) enum defaultMake = "mingw32-make";
+else package(cmdstan) enum defaultMake = "make";
+
 package(cmdstan) struct PreparedSource
 {
     string stem;
@@ -65,6 +68,41 @@ private enum settingNames = ["STANCFLAGS", "STAN_THREADS", "CMDSTAN_MAIN_O", "PR
                              "CPPFLAGS", "LDFLAGS", "LDLIBS", "ARCH"];
 private enum settingsBegin = "cmdstand build settings begin";
 private enum settingsEnd = "cmdstand build settings end";
+
+// The stock rules derive these flags from other Make variables. Their
+// definitions and inputs are covered separately by the stock configuration.
+package(cmdstan) bool comparableSettings(JSONValue settings)
+{
+    if (settings.type != JSONType.object) return false;
+    foreach (name; settingNames)
+    {
+        auto value = name in settings.object;
+        if (!value) return false;
+        if (value.type == JSONType.string) continue;
+        if (value.type != JSONType.null_ ||
+            !["CMDSTAN_MAIN_O", "PRECOMPILED_MODEL_HEADER", "CXXFLAGS", "CXXFLAGS_PROGRAM",
+              "CPPFLAGS", "LDFLAGS", "LDLIBS"].canFind(name)) return false;
+    }
+    return settings["CXX"].str.length && settings["MAKE_VERSION"].str.length &&
+           settings["CXX_VERSION"].str.length;
+}
+
+unittest
+{
+    JSONValue settings;
+    foreach (name; settingNames) settings[name] = "";
+    assert(!comparableSettings(settings));
+    settings["MAKE_VERSION"] = "4.4";
+    settings["CXX"] = "g++";
+    settings["CXX_VERSION"] = "13";
+    settings["CXXFLAGS_PROGRAM"] = JSONValue.init;
+    assert(comparableSettings(settings));
+    settings["STANCFLAGS"] = JSONValue.init;
+    assert(!comparableSettings(settings));
+    settings["STANCFLAGS"] = "";
+    settings.object.remove("CXXFLAGS_PROGRAM");
+    assert(!comparableSettings(settings));
+}
 
 package(cmdstan) string buildRecordMakefile(bool warnPedantic)
 {
@@ -156,12 +194,12 @@ unittest
     assert(readBuildSettings(log).type == JSONType.null_);
 }
 
-package(cmdstan) void writeBuildRecord(string directory, PreparedSource source, string installation,
-                                      string release, string make, CompileOptions options, string log)
+package(cmdstan) JSONValue buildInputs(PreparedSource source, string installation,
+                                      string release, CompileOptions options)
 {
     import std.system : instructionSetArchitecture, os;
     JSONValue record;
-    record["formatVersion"] = 1;
+    record["formatVersion"] = 2;
     record["sourceStem"] = source.stem;
     record["sourceSha256"] = source.sourceSha256;
     record["includePaths"] = source.includePaths;
@@ -169,10 +207,21 @@ package(cmdstan) void writeBuildRecord(string directory, PreparedSource source, 
     record["cmdstanVersion"] = release;
     record["hostOS"] = os.to!string;
     record["hostArchitecture"] = instructionSetArchitecture.to!string;
-    record["make"] = make;
     record["enableThreads"] = options.enableThreads;
     record["warnPedantic"] = options.warnPedantic;
-    record["makeSettings"] = readBuildSettings(log);
+    return record;
+}
+
+package(cmdstan) void writeBuildRecord(string directory, PreparedSource source, string installation,
+                                      string release, string make, CompileOptions options, string log,
+                                      string stockDigest)
+{
+    auto record = buildInputs(source, installation, release, options);
+    record["make"] = make;
+    auto settings = readBuildSettings(log);
+    record["makeSettings"] = settings;
+    record["stockInputs"] = settings.type == JSONType.object && stockDigest.length
+                          ? JSONValue(stockDigest) : JSONValue.init;
     write(buildPath(directory, "build-record.json"), record.toPrettyString);
 }
 

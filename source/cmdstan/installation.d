@@ -2,7 +2,8 @@
 module cmdstan.installation;
 
 import cmdstan.internal.workspace;
-import cmdstan.internal.buildrecord : buildRecordMakefile, prepareSource, writeBuildRecord;
+import cmdstan.internal.buildrecord : buildRecordMakefile, defaultMake, prepareSource, writeBuildRecord;
+import cmdstan.internal.eligibility : stockInputs;
 import cmdstan.csv : SummaryTable, readSummaryCsv;
 import cmdstan.model : CompiledModel;
 import cmdstan.sampling : tail;
@@ -116,10 +117,9 @@ struct CmdStan
                         "GNU Make requires a compatible installation and staging path: " ~ p);
             auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
             auto prepared = prepareSource(stanc, source, directory, log, options);
-            version (Windows) string make = "mingw32-make";
-            else string make = "make";
-            if (options.make.length) make = options.make;
+            string make = options.make.length ? options.make : defaultMake;
             auto target = buildPath(directory, prepared.stem ~ suffix);
+            string stockDigest;
             // Upstream Make may update shared installation objects even for a fresh target.
             synchronized
             {
@@ -142,12 +142,15 @@ struct CmdStan
                 if (!options.warnPedantic && exists(buildPath(root, "GNUmakefile")))
                     makefile = "GNUmakefile";
                 command ~= ["-f", makefile, "-f", fragment];
+                stockDigest = stockInputs(root, release, options).digest;
                 auto status = wait(spawnProcess(command ~ makeTarget, stdin, output, output, null,
                                                 Config.none, root));
                 enforce!CompilationException(status == 0 && exists(target),
                                               "GNU Make failed (exit " ~ status.to!string ~ ")");
+                if (stockDigest.length && stockInputs(root, release, options).digest != stockDigest)
+                    stockDigest = null;
             }
-            writeBuildRecord(directory, prepared, root, release, make, options, log);
+            writeBuildRecord(directory, prepared, root, release, make, options, log, stockDigest);
             return new CompiledModel(directory, target, source, root, release, log);
         }
         catch (Exception e)
