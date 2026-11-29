@@ -57,3 +57,7 @@ assert matrices.shape == (2, 2, 3, 4)
 for group, row, column in np.ndindex(2, 3, 4):
     expected = 100 * (group + 1) + 10 * (row + 1) + column + 1
     np.testing.assert_array_equal(matrices[:, group, row, column], [expected, expected])
+
+from check_approximations import check_approximations
+
+check_approximations(parent)

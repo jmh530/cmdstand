@@ -12,4 +12,5 @@ public import cmdstan.variational;
 
 public import cmdstan.posterior;
 public import cmdstan.pathfinder;
+public import cmdstan.laplace;
 public import cmdstan.sampling;

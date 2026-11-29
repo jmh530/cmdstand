@@ -328,9 +328,14 @@ auto approximation = model.variational(data, opt);
 auto theta = approximation.draws.column("theta");
 ```
 
-## Development
+
+## Approximate inference
 
 See the [Pathfinder guide](docs/pathfinder.md) for single-path and multi-path approximate inference, importance resampling and path-specific output.
+
+The [Laplace guide](docs/laplace.md) shows how to draw around a fitted mode, use a saved optimizer CSV and select a matching Jacobian setting.
+
+## Development
 
 - `dub test` runs fixture, discovery, and data tests.
 - `dub test :mir` runs the optional ndslice adapter tests from the repository root.
