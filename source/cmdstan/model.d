@@ -2,11 +2,11 @@
 module cmdstan.model;
 
 import cmdstan.json : JsonFile;
-import cmdstan.internal.workspace : removeArtifactDirectory, resolvedDirectory;
+import cmdstan.internal.workspace : fullPath, removeArtifactDirectory, resolvedDirectory;
 import cmdstan.sampling : SampleFit, SampleOptions, sampleData;
 import std.exception : enforce;
 import std.file : copy, exists, isFile, mkdir;
-import std.path : absolutePath, baseName, buildPath, dirName;
+import std.path : baseName, buildPath, dirName;
 import std.traits : isArray, isAssociativeArray, isSomeString;
 
 final class CompiledModel
@@ -44,7 +44,7 @@ final class CompiledModel
     static CompiledModel open(string path)
     {
         enforce(path.length, "Empty model executable path");
-        auto exe = absolutePath(path);
+        auto exe = fullPath(path);
         enforce(exists(exe) && isFile(exe), "Expected a model executable: " ~ exe);
         return new CompiledModel(null, exe, null, null, null, null);
     }
@@ -63,7 +63,7 @@ final class CompiledModel
         import std.typecons : Yes;
         enforce(!closed, "Compiled model is closed");
         enforce(destination.length, "Empty model destination");
-        auto folder = absolutePath(destination);
+        auto folder = fullPath(destination);
         if (directory.length)
         {
             import std.path : filenameCmp;

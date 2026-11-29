@@ -9,7 +9,8 @@ import std.digest : toHexString;
 import std.digest.sha : SHA256, sha256Of;
 import std.file : DirEntry, exists, isFile, read, readText;
 import std.json : JSONType, JSONValue, parseJSON;
-import std.path : absolutePath, buildPath, extension, isAbsolute, pathSeparator;
+import cmdstan.internal.workspace : fullPath;
+import std.path : buildPath, extension, isAbsolute, pathSeparator;
 import std.process : environment;
 
 version (OSX) private enum stockCxx = "clang++";
@@ -190,7 +191,7 @@ package(cmdstan) string rebuildReason(CmdStan stan, string source, CompileOption
     {
         version (Windows) enum suffix = ".exe";
         else enum suffix = "";
-        source = absolutePath(source);
+        source = fullPath(source);
         import std.exception : enforce;
         enforce(extension(source) == ".stan", "Expected a Stan source file");
         auto directory = newDirectory(options.stagingRoot, "cmdstand-check-");

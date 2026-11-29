@@ -9,7 +9,8 @@ import core.time : Duration, MonoTime, msecs;
 import std.conv : to;
 import std.exception : enforce, basicExceptionCtors;
 import std.file : exists, isFile;
-import std.path : absolutePath, buildPath;
+import cmdstan.internal.workspace : fullPath;
+import std.path : buildPath;
 import std.process : Config, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.typecons : Nullable;
@@ -57,7 +58,7 @@ struct InferenceOptions
 package(cmdstan) string inputPath(string path)
 {
     enforce!InferenceException(path.length && exists(path) && isFile(path), "Missing input file: " ~ path);
-    return absolutePath(path);
+    return fullPath(path);
 }
 
 package(cmdstan) void addOption(T)(ref string[] args, string key, Nullable!T value)

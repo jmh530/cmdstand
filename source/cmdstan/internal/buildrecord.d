@@ -1,5 +1,6 @@
 module cmdstan.internal.buildrecord;
 
+import cmdstan.internal.workspace : fullPath;
 import cmdstan.installation : CompilationException, CompileOptions;
 import std.algorithm : canFind;
 import std.array : join;
@@ -7,7 +8,7 @@ import std.conv : to;
 import std.exception : enforce;
 import std.file : copy, exists, isDir, readText, write;
 import std.json : JSONType, JSONValue;
-import std.path : absolutePath, baseName, buildPath, dirName;
+import std.path : baseName, buildPath, dirName;
 import std.process : Config, spawnProcess, wait;
 import std.stdio : File, stdin;
 
@@ -28,7 +29,7 @@ package(cmdstan) string[] sourceIncludePaths(const(string)[] includePaths)
     {
         enforce!CompilationException(path.length, "Empty Stan include directory");
         // Let the filesystem resolve .. after following directory symlinks.
-        auto resolved = absolutePath(path);
+        auto resolved = fullPath(path);
         enforce!CompilationException(exists(resolved) && isDir(resolved) && !resolved.canFind(','),
             "Expected a Stan include directory with no comma in its path: " ~ resolved);
         paths ~= resolved;

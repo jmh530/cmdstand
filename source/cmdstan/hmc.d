@@ -121,11 +121,12 @@ package(cmdstan) JsonFile[] prepareMetrics(const ref HmcOptions h, string direct
     import std.conv : to;
     import std.file : readText;
     import std.json : parseJSON, JSONType, JSONValue;
-    import std.path : absolutePath, buildPath;
+    import cmdstan.internal.workspace : fullPath;
+    import std.path : buildPath;
     JsonFile[] result;
     foreach (i, f; h.metricFiles)
     {
-        auto path = absolutePath(f.path);
+        auto path = fullPath(f.path);
         try
         {
             auto json = parseJSON(readText(path));

@@ -1,7 +1,7 @@
 /// Command-line installation of supported official CmdStan release archives.
 module cmdstan.installer;
 
-import cmdstan.internal.workspace : installMarker, makeCompatiblePath, newDirectory,
+import cmdstan.internal.workspace : fullPath, installMarker, makeCompatiblePath, newDirectory,
                                     removeArtifactDirectory, resolvedDirectory;
 import cmdstan.installation : defaultInstallParent;
 import std.algorithm : canFind;
@@ -10,7 +10,7 @@ import std.digest : digest, toHexString;
 import std.digest.sha : SHA256;
 import std.exception : enforce;
 import std.file : copy, exists, isFile, mkdir, mkdirRecurse, remove, rename;
-import std.path : absolutePath, buildPath, expandTilde;
+import std.path : buildPath, expandTilde;
 import std.process : environment, execute, spawnProcess, wait;
 import std.stdio : File, stdin, stdout, stderr, writeln;
 import std.string : toLower;
@@ -112,7 +112,7 @@ private string install(alias build = buildInstallation)(Release release, string 
 {
     enforce(jobs != 0, "Expected at least one build job");
     enforce(parent.length, "Expected an installation parent directory");
-    parent = absolutePath(expandTilde(parent));
+    parent = fullPath(expandTilde(parent));
     mkdirRecurse(parent);
     version (Posix) parent = resolvedDirectory(parent);
     auto target = buildPath(parent, "cmdstan-" ~ release.number);

@@ -14,7 +14,7 @@ import std.conv : to;
 import std.exception : basicExceptionCtors, enforce;
 import std.file;
 import std.json : JSONValue;
-import std.path : absolutePath, baseName, buildPath, dirName, expandTilde, extension;
+import std.path : baseName, buildPath, dirName, expandTilde, extension;
 import std.process : Config, ProcessException, environment, execute, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.string : splitLines, strip;
@@ -131,7 +131,7 @@ struct CmdStan
     JSONValue modelInfo(string source, const(string)[] includePaths = null) const
     {
         import cmdstan.internal.buildrecord : inspectSource, sourceIncludePaths;
-        source = absolutePath(source);
+        source = fullPath(source);
         enforce!CompilationException(root.length && exists(source) && isFile(source) && extension(source) == ".stan",
                                      "Expected an installation and a Stan source file: " ~ source);
         auto paths = sourceIncludePaths(includePaths);
@@ -159,7 +159,7 @@ struct CmdStan
     {
         import std.digest.sha : sha256Of;
         import std.digest : toHexString;
-        source = absolutePath(source);
+        source = fullPath(source);
         enforce!CompilationException(exists(source) && isFile(source) && extension(source) == ".stan",
                                      "Expected a Stan source file: " ~ source);
         auto directory = newDirectory(options.stagingRoot, "cmdstand-");
@@ -429,7 +429,7 @@ package(cmdstan) string[] chainCsvInputs(E)(const(string)[] paths, bool checkWar
             seen[id] = true;
         }
         if (checkWarmup) checkWarmupBoundary!E(file);
-        inputs ~= absolutePath(path);
+        inputs ~= fullPath(path);
     }
     return inputs;
 }
@@ -489,7 +489,7 @@ unittest
     assert(chainCsvInputs!SummaryException([path]) == [path]);
     assertThrown!SummaryException(chainCsvInputs!SummaryException([path, path]));
     enum fixture = "tests/fixtures/bernoulli-2.39.0.csv";
-    assertThrown!SummaryException(chainCsvInputs!SummaryException([fixture, absolutePath(fixture)]));
+    assertThrown!SummaryException(chainCsvInputs!SummaryException([fixture, fullPath(fixture)]));
     version (Posix)
     {
         auto aliasPath = buildPath(root, "alias.csv");

@@ -1,12 +1,12 @@
 /// File storage for one source model. Callers hold the slot lock while using it.
 module cmdstan.internal.buildcache;
 
-import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory, resolvedDirectory;
+import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory, resolvedDirectory;
 import std.digest : digest, toHexString;
 import std.digest.sha : SHA256, sha256Of;
 import std.file : copy, exists, mkdirRecurse, readText, remove, rename, write;
 import std.json : JSONValue, parseJSON;
-import std.path : absolutePath, baseName, buildPath, dirName;
+import std.path : baseName, buildPath, dirName;
 import std.stdio : File;
 import std.typecons : Yes;
 import std.uuid : UUID;
@@ -19,7 +19,7 @@ package(cmdstan) struct BuildCache
     {
         auto key = (installation ~ "\0" ~ source).sha256Of.toHexString.idup;
         // Let the filesystem interpret links and .. before deriving slot paths.
-        auto path = absolutePath(root);
+        auto path = fullPath(root);
         mkdirRecurse(path);
         slot = buildPath(resolvedDirectory(path), "cmdstand-v1", key);
         mkdirRecurse(slot);

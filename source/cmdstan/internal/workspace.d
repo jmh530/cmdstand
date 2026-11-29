@@ -1,7 +1,7 @@
 module cmdstan.internal.workspace;
 
 import std.file : exists, mkdir, mkdirRecurse, tempDir;
-import std.path : absolutePath, buildNormalizedPath, buildPath;
+import std.path : buildPath;
 import std.uuid : randomUUID;
 
 package(cmdstan) enum installMarker = ".cmdstand-installing";
@@ -16,7 +16,77 @@ package(cmdstan) bool makeCompatiblePath(string path)
 
 package(cmdstan) string fullPath(string path)
 {
-    return buildNormalizedPath(absolutePath(path));
+    version (Windows)
+    {
+        import core.sys.windows.windows : DWORD, GetFullPathNameW;
+        import std.algorithm : startsWith;
+        import std.utf : toUTF16z, toUTF8;
+        import std.windows.syserror : wenforce;
+
+        // Extended-length and device paths already name their OS namespace.
+        if (path.startsWith(`\\?\`) || path.startsWith(`\\.\`)) return path;
+        auto name = path.toUTF16z;
+        wchar[] buffer;
+        for (;;)
+        {
+            auto length = GetFullPathNameW(name, cast(DWORD) buffer.length, buffer.ptr, null);
+            wenforce(length, "Resolving path " ~ path);
+            if (length < buffer.length) return toUTF8(buffer[0 .. length]);
+            buffer.length = length;
+        }
+    }
+    else
+    {
+        import std.algorithm : endsWith, startsWith;
+        import std.path : absolutePath, buildNormalizedPath, pathSplitter;
+        auto absolute = absolutePath(path);
+        // A trailing slash requires a directory. POSIX also gives an initial
+        // double slash implementation-defined semantics.
+        if (absolute.endsWith("/") || absolute.endsWith("/.") || absolute.startsWith("//"))
+            return absolute;
+        foreach (component; absolute.pathSplitter)
+            if (component == "..") return absolute;
+        return buildNormalizedPath(absolute);
+    }
+}
+
+version (Posix) unittest
+{
+    import cmdstan.json : writeStanJson;
+    import std.exception : assertThrown;
+    import std.file : FileException, readText, rmdirRecurse, symlink, write;
+    auto root = newDirectory(tempDir(), "cmdstand-path-");
+    scope (exit) rmdirRecurse(root);
+    auto actual = buildPath(root, "actual");
+    auto child = buildPath(actual, "child");
+    mkdirRecurse(child);
+    auto aliasPath = buildPath(root, "alias");
+    symlink(child, aliasPath);
+    auto linkedParent = buildPath(aliasPath, "..");
+    auto sentinel = buildPath(root, "data.json");
+    write(sentinel, "original");
+    assertThrown!FileException(readText(fullPath(buildPath(sentinel, "..", "data.json"))));
+    writeStanJson(buildPath(linkedParent, "data.json"), ["x": 2]);
+    assert(readText(sentinel) == "original");
+    assert(readText(buildPath(actual, "data.json")) == `{"x":2}`);
+    auto run = newDirectory(buildPath(linkedParent, "new"), "run-");
+    assert(exists(run) && exists(buildPath(actual, "new")) && !exists(buildPath(root, "new")));
+}
+
+version (Windows) unittest
+{
+    import std.file : getcwd;
+    import std.path : driveName, filenameCmp;
+    auto cwd = getcwd();
+    auto drive = driveName(cwd);
+    if (drive.length == 2 && drive[1] == ':')
+    {
+        auto name = "cmdstand-future-\u03b8.json";
+        assert(filenameCmp(fullPath(drive ~ name), buildPath(cwd, name)) == 0);
+        assert(filenameCmp(fullPath(`\` ~ name), drive ~ `\` ~ name) == 0);
+    }
+    auto extended = `\\?\C:\folder\..\name.`;
+    assert(fullPath(extended) == extended);
 }
 
 // Resolve an existing directory through filesystem links, including Windows junctions.

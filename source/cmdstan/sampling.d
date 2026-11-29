@@ -170,9 +170,8 @@ private string initialFile(I)(auto ref const I value, string directory, size_t i
 {
     static if (is(Unqual!I == JsonFile))
     {
-        import std.path : absolutePath;
         import std.algorithm : endsWith;
-        auto path = absolutePath(value.path);
+        auto path = fullPath(value.path);
         enforce!SamplingException(path.length && exists(path) && isFile(path), "Missing initialization file " ~ path);
         enforce!SamplingException(path.endsWith(".json"), "Initialization file must end in .json: " ~ path);
         return path;
@@ -445,7 +444,7 @@ struct SampleFit
 +/
 SampleFit readSampleFit(const(string)[] csvPaths...)
 {
-    import std.path : absolutePath;
+
     import std.conv : ConvException;
     enforce!SamplingException(csvPaths.length, "Expected at least one sampling CSV");
     SampleFit fit;
@@ -472,7 +471,7 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
         if (!fit.draws.length) fit.seed = seed;
         else if (fit.seed != seed) fit.seed = 0;
         fit.append(chain, path);
-        fit.sourceFiles ~= absolutePath(path);
+        fit.sourceFiles ~= fullPath(path);
     }
     return fit;
 }
@@ -543,7 +542,7 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
 {
     import std.algorithm : endsWith, startsWith;
     import std.conv : ConvException;
-    import std.path : absolutePath, baseName, extension, stripExtension;
+    import std.path : baseName, extension, stripExtension;
     import std.string : indexOf, replace, split;
     auto name = baseName(path);
     auto output = chain.outputFile.replace("\\", "/");
@@ -556,7 +555,7 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
     {
         auto names = output.split(",");
         enforce!SamplingException(names.length == count, invalid);
-        auto actual = absolutePath(path).replace("\\", "/");
+        auto actual = fullPath(path).replace("\\", "/");
         size_t match, matches, best;
         foreach (i, recorded; names)
         {
