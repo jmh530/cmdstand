@@ -1,9 +1,11 @@
 name: CmdStanD
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 
 jobs:
   core:
-    strategy:
+    strategy: &compiler-matrix
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -13,13 +15,31 @@ jobs:
             compiler: dmd-2.114.0
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ${{ matrix.compiler }}
-      - run: dub test
-      - run: dub run --root=tests/process
-      - run: dub build --root=examples/bernoulli
+      - name: Check standalone core dependency graph
+        shell: pwsh
+        run: |
+          $description = dub describe --skip-registry=all | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $active = @($description.packages | Where-Object active | ForEach-Object name)
+          if ($active.Count -ne 1 -or $active[0] -ne 'cmdstand') {
+            throw "Unexpected core build graph: $active"
+          }
+      - run: dub test --skip-registry=all
+      - run: dub run --root=tests/process --skip-registry=all
+      - run: dub build --root=examples/bernoulli --skip-registry=all
+
+  mir:
+    strategy: *compiler-matrix
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ${{ matrix.compiler }}
       - run: dub test :mir
       - run: dub test
         working-directory: mir
@@ -41,11 +61,11 @@ jobs:
         stan: ['2.39.0', '2.40.0']
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ldc-1.43.0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - if: runner.os == 'Windows'
@@ -61,7 +81,7 @@ jobs:
         run: |
           "$env:MSYS_ROOT\ucrt64\bin" >> $env:GITHUB_PATH
           "$env:MSYS_ROOT\usr\bin" >> $env:GITHUB_PATH
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/cmdstan-archives
           key: cmdstan-release-${{ matrix.stan }}-${{ hashFiles('tests/integration/setup_cmdstan.py') }}
