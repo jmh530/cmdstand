@@ -20,6 +20,7 @@ __test__*
 /tests/process/process-check
 /cmdstand
 /docs/*.html
+/tests/cross_interface/__pycache__/
 /benchmarks/bench-csv
 /install/cmdstand-install
 /install/cmdstand-install-test-*

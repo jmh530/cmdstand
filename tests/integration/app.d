@@ -499,6 +499,11 @@ private void checkLaplace(CompiledModel model, JsonFile data, string root, strin
     foreach (name; fromFit.draws.columnNames)
         assert(fromFit.draws.column(name) == fromJson.draws.column(name), name);
     auto csvMode = runOptimize(model.executable, data, root, optim).csv;
+    if (comparison.length)
+    {
+        auto importedMode = readOptimization(csvMode);
+        exportApproximation(comparison, "optimize", csvMode, importedMode.iterations);
+    }
     auto files = runLaplace(model.executable, data, csvMode, root, options);
     const imported = readLaplace(files.csv);
     assert(imported.draws.column("theta") == fromJson.draws.column("theta"));
