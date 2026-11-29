@@ -4,9 +4,87 @@ import std.conv : to;
 import std.exception : enforce;
 import std.file;
 import std.path;
+import std.json : JSONType, JSONValue, parseJSON;
 import std.process : Config, environment, execute;
 import std.stdio;
 import std.uuid : randomUUID;
+
+private JSONValue buildRecord(CompiledModel model)
+{
+    return parseJSON(readText(buildPath(dirName(model.executable), "build-record.json")));
+}
+
+private void checkSourceRecords(CmdStan stan, string root)
+{
+    import std.datetime : SysTime;
+    import std.digest : toHexString;
+    import std.digest.sha : sha256Of;
+    auto source = buildPath(root, "record.stan");
+    auto middle = buildPath(root, "middle.stan");
+    auto first = buildPath(root, "record library A");
+    auto second = buildPath(root, "record library B");
+    mkdir(first);
+    mkdir(second);
+    std.file.write(source, "functions {\n#include middle.stan\n}\ngenerated quantities { real value = f(); }");
+    std.file.write(middle, "#include leaf.stan\n");
+    auto leaf = buildPath(first, "leaf.stan");
+    std.file.write(leaf, "real f() { return 1; }\n");
+    auto modified = SysTime.fromUnixTime(1_600_000_000);
+    setTimes(leaf, modified, modified);
+    std.file.write(buildPath(second, "leaf.stan"), "real f() { return 3; }\n");
+    CompileOptions options;
+    options.includePaths = [first, second];
+    JSONValue compileRecord()
+    {
+        auto model = stan.compile(source, options);
+        scope (exit) model.close();
+        auto record = buildRecord(model);
+        auto staged = buildPath(dirName(model.executable), "record.stan");
+        assert(record["sourceSha256"].str == read(staged).sha256Of.toHexString);
+        assert(record["sourceStem"].str == "record" && record["cmdstanVersion"].str == stan.versionString);
+        assert(record["installation"].str == stan.path && record["makeSettings"]["MAKE_VERSION"].str.length);
+        return record;
+    }
+    auto original = compileRecord();
+    assert(original == compileRecord(), "Record depends on the temporary build directory");
+    std.file.write(leaf, "real f() { return 2; }\n");
+    setTimes(leaf, modified, modified);
+    assert(timeLastModified(leaf) == modified);
+    auto edited = compileRecord();
+    assert(original["sourceSha256"] != edited["sourceSha256"]);
+    options.includePaths = [second, first];
+    auto reversed = compileRecord();
+    assert(edited["sourceSha256"] != reversed["sourceSha256"]);
+    assert(reversed["includePaths"] == JSONValue([root, second, first]));
+}
+
+private void checkTargetDependentFlags(CmdStan stan, string root)
+{
+    import std.string : replace;
+    auto source = buildPath(root, "flag_test.stan");
+    std.file.write(source, "generated quantities { real value = 1; }");
+    // MAKEFILES takes a whitespace-separated list. Use the same Make-compatible
+    // temporary parent as the compiler's staging directories.
+    auto config = buildPath(tempDir(), "cmdstand-flags-" ~ randomUUID.toString ~ ".mk");
+    std.file.write(config, "CXXFLAGS_PROGRAM += $(if $@,-DCMDSTAND_HAS_TARGET,$(error target required))\n" ~
+                           "override STANCFLAGS += --name=record_override\n");
+    scope (exit) remove(config);
+    auto hadMakefiles = "MAKEFILES" in environment;
+    auto previous = environment.get("MAKEFILES", "");
+    scope (exit)
+    {
+        if (hadMakefiles) environment["MAKEFILES"] = previous;
+        else environment.remove("MAKEFILES");
+    }
+    environment["MAKEFILES"] = previous ~ " " ~ config.replace("\\", "/");
+    auto model = stan.compile(source);
+    scope (exit) model.close();
+    auto record = buildRecord(model);
+    assert(record["makeSettings"]["CXXFLAGS_PROGRAM"].type == JSONType.null_);
+    assert(record["makeSettings"]["STANCFLAGS"].str.canFind("--name=record_override"));
+    assert(record["sourceStem"].str == "flag_test");
+    assert(readText(model.buildLogPath).canFind("-DCMDSTAND_HAS_TARGET"));
+}
 
 private void checkPedanticWarnings(CmdStan stan, string directory)
 {
@@ -32,6 +110,9 @@ private void checkPedanticWarnings(CmdStan stan, string directory)
             options.warnPedantic = enabled;
             auto model = stan.compile(source, options);
             scope (exit) model.close();
+            auto record = buildRecord(model);
+            assert(record["warnPedantic"].boolean == enabled);
+            assert(record["makeSettings"]["STANCFLAGS"].str.canFind("--warn-pedantic") == (enabled || inherited));
             auto log = readText(model.buildLogPath);
             assert(log.canFind("Argument 1000 suggests") == (inherited || enabled), log);
             assert(!log.canFind("Duplicated flag '--warn-pedantic'"), log);
@@ -82,6 +163,11 @@ private void checkWithinChainThreads(CmdStan stan, string root)
         ordinary = stan.compile(source);
     }
     scope (exit) ordinary.close();
+    auto threadedRecord = buildRecord(threaded);
+    auto ordinaryRecord = buildRecord(ordinary);
+    assert(threadedRecord["enableThreads"].boolean && !ordinaryRecord["enableThreads"].boolean);
+    assert(threadedRecord["makeSettings"]["STAN_THREADS"].str == "true");
+    assert(!ordinaryRecord["makeSettings"]["STAN_THREADS"].str.length);
     auto failure = collectException!SamplingException(runSample(ordinary.executable, data, root, options));
     assert(failure !is null && failure.msg.canFind("num_threads"), "Expected an unthreaded model to reject two threads");
 
@@ -251,6 +337,8 @@ void main(string[] args)
     auto stan = CmdStan.discover();
     checkDiagnose(stan, root);
     checkWithinChainThreads(stan, root);
+    checkSourceRecords(stan, root);
+    checkTargetDependentFlags(stan, root);
     checkPedanticWarnings(stan, root);
     auto broken = buildPath(root, "broken.stan");
     std.file.write(broken, "parameters { this is invalid Stan; }");

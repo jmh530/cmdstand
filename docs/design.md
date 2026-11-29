@@ -14,6 +14,12 @@ Persistent caching needs the resolved transitive include graph, effective option
 
 Native Windows and Linux probes on both supported releases found that Make can consider a model current after translation flags change, and that identical displayed compile commands can resolve different headers. The investigation proposes keeping fresh builds as the default and offering opt-in source-based reuse with a forced rebuild. [Build cache investigation](build-cache.md)
 
+Each fresh build writes an internal `build-record.json` in the private directory removed by `CompiledModel.close`. Format version 1 records the SHA-256 of the exact staged Stan bytes, the staged filename stem (`sourceStem`), ordered source search directories, installation path and release, host OS and architecture, Make command and requested threading and pedantic settings. For example, a staged file named `bernoulli.stan` has the stem `bernoulli` even when a stanc option changes the model name reported in the CSV.
+
+After reading the installation configuration and CmdStanD's overrides, Make reports the global translation, compiler and linker settings in the build log. The record stores literal values and values Make has already expanded. A recursive definition containing a dollar sign gets JSON null for that setting, so recording it never evaluates a recipe-time expression such as `$@` (the current target). If the log lacks a complete block of single-line settings, the whole `makeSettings` field is null.
+
+The record deliberately omits the temporary staging path. Its fields describe inputs for comparison. Target-specific Make overrides, compiler binaries, system headers and linked library contents can still change outside those fields. Compilation always invokes Make, including when two records match.
+
 `CompileOptions.enableThreads` requests `STAN_THREADS=true` on the Make command line. Its default leaves installation settings in effect. CmdStan 2.39.0 and 2.40.0 distinguish the threaded main object and precompiled model header by filename. The model itself builds in a fresh directory for each call.
 
 ## Chain and file ownership
