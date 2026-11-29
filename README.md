@@ -125,7 +125,7 @@ auto fit = model.sample(Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]), options);
 auto theta = fit.chain(0).column("theta");
 ```
 
-Run the example from `examples/bernoulli` with `dub run`. The model compiles once per handle. Call `sample` again to reuse it. `SampleOptions` defaults to one chain, 1,000 warmup and 1,000 sampling iterations, thinning by one, and discarded warmup. Set `zeroInit` for zero initialization on the unconstrained scale. A positive seed applies to every chain, with independent chain IDs starting at one. The fit exposes the seed used.
+Run the example from `examples/bernoulli` with `dub run`. The model compiles once per handle. Call `sample` again to reuse it. `SampleOptions` defaults to one chain, 1,000 warmup and 1,000 sampling iterations, thinning by one, and discarded warmup. Set `zeroInit` for zero initialization on the unconstrained scale. A positive seed applies to every chain. The default chain IDs start at one, and `chainIds` sets them in launch order. The fit exposes the seed used.
 
 For direct control, use `writeStanJson(path, data)` and `runSample(executable, JsonFile(path), outputParent, options)`. The latter retains per-chain CSV, configuration, stdout and stderr below a unique run directory. The convenience API accepts the same `JsonFile`, a struct, string-keyed associative array, or named `JSONValue` object. Set `options.outputDir` to retain its artifacts. Otherwise it removes successful run files after parsing. Exceptions identify failed build or run directories for inspection and removal. Cooperative cancellation uses a `Cancellation` object in the options.
 
@@ -168,6 +168,8 @@ auto fit = savedModel.sample(data);
 You can also open an executable built directly by CmdStan. Opening borrows the file without running Make or looking up an installation. You own the saved files and decide when to rebuild after source changes. Keep the executable on a compatible system with its runtime libraries available. On Windows, saving also copies an adjacent `tbb.dll` when present.
 
 ### Choose initial parameter values
+
+For NUTS tuning, custom chain IDs, inverse metrics, static HMC and fixed-parameter simulation, see the [sampling guide](docs/sampling.md).
 
 Pass a named object as the third argument to `sample` to share one starting point across chains. Pass an array with one object for each chain to choose distinct starting points. Use the parameter names and constrained values from the Stan model. For example, a Bernoulli probability `theta` can start at 0.25:
 
