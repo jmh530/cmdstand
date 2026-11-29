@@ -561,6 +561,8 @@ struct MethodTable
 package(cmdstan) struct MethodCsv
 {
     MethodTable table;
+    // ADVI writes one transformed variational location before its draws.
+    MethodTable estimate;
     string[string] settings;
     string[] comments;
 }
@@ -605,7 +607,15 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
     }
     enforce!CsvException(header && result.settings.get("method", "") == method,
                          path ~ ": expected " ~ method ~ " output");
-    table.rows = count;
+    bool advi = method == "variational";
+    if (advi)
+    {
+        enforce!CsvException(count > 0, path ~ ": missing variational estimate");
+        result.estimate = *table;
+        result.estimate.rows = 1;
+        result.estimate.values.length = table.labels.length;
+    }
+    table.rows = count - (advi ? 1 : 0);
     enforce!CsvException(table.rows <= file.size / table.labels.length &&
                          table.rows <= size_t.max / double.sizeof / table.labels.length,
                          path ~ ": output too large");
@@ -630,7 +640,8 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
             {
                 throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid " ~ table.labels[col]);
             }
-            table.values[col * table.rows + row] = value;
+            if (advi && row == 0) result.estimate.values[col] = value;
+            else table.values[col * table.rows + (row - (advi ? 1 : 0))] = value;
             ++col;
         }
         enforce!CsvException(col == table.labels.length, path ~ ": missing column");
