@@ -91,6 +91,7 @@ int main(string[] args)
         scope (exit) chdir(previous);
         SampleOptions serial;
         serial.chains = 2;
+        serial.chainIds = [8u, 0u];
         JsonFile[] initial = [JsonFile("start one.json"), JsonFile("start two.json")];
         write(initial[0].path, "first");
         write(initial[1].path, "second");
@@ -98,6 +99,7 @@ int main(string[] args)
         auto perChain = runSample(thisExePath(), input, root, serial, initial);
         assert(readText(perChain.chains[0].csv) == "first");
         assert(readText(perChain.chains[1].csv) == "second");
+        assert(perChain.chains[0].id == 8 && perChain.chains[1].id == 0);
         auto sharedRun = runSample(thisExePath(), input, root, serial, initial[0]);
         foreach (c; sharedRun.chains) assert(readText(c.csv) == "first");
         assertThrown!SamplingException(runSample(thisExePath(), input, root, serial, initial[0 .. 1]));
@@ -131,14 +133,87 @@ int main(string[] args)
     }
     o.threadsPerChain = 2;
     write(input.path, "success");
+    ulong[uint] stdoutBytes, stderrBytes;
+    uint[] completed;
+    o.onProgress = (event) {
+        final switch (event.source)
+        {
+            case SampleMessage.stdout: stdoutBytes[event.chainId] += event.text.length; break;
+            case SampleMessage.stderr: stderrBytes[event.chainId] += event.text.length; break;
+            case SampleMessage.state:
+                if (event.state == ChainState.succeeded) completed ~= event.chainId;
+                break;
+        }
+    };
     auto run = runSample(thisExePath(), input, root, o);
     assert(environment["STAN_NUM_THREADS"] == "3");
     foreach (c; run.chains)
     {
         assert(c.state == ChainState.succeeded && c.exitCode == 0);
         assert(getSize(c.stdoutLog) >= 131072 && getSize(c.stderrLog) >= 131072);
+        assert(stdoutBytes[c.id] == getSize(c.stdoutLog) && stderrBytes[c.id] == getSize(c.stderrLog));
+        assert(c.elapsed > 0.msecs);
         assert(readText(c.csv) == "verified");
     }
+    assert(completed.length == o.chains);
+    o.onProgress = null;
+
+    write(input.path, "live");
+    SampleOptions live;
+    live.threadsPerChain = 2;
+    live.timeout = 10.seconds;
+    string observed;
+    live.onProgress = (event) {
+        if (event.source == SampleMessage.stdout && event.state == ChainState.running)
+        {
+            observed ~= event.text;
+            if (observed == "progress") write(input.path ~ ".ack", "");
+        }
+    };
+    auto acknowledged = runSample(thisExePath(), input, root, live);
+    assert(acknowledged.chains[0].state == ChainState.succeeded && observed == "progress");
+
+    write(input.path, "terminal backlog");
+    SampleOptions backlog;
+    backlog.chains = backlog.parallelChains = backlog.threadsPerChain = 2;
+    backlog.cancellation = new Cancellation;
+    size_t terminalChunks;
+    backlog.onProgress = (event) {
+        if (event.chainId == 1 && event.state == ChainState.succeeded && event.source == SampleMessage.stdout)
+        {
+            ++terminalChunks;
+            backlog.cancellation.cancel();
+        }
+    };
+    try { runSample(thisExePath(), input, root, backlog); assert(0); }
+    catch (SamplingException e)
+    {
+        assert(e.msg.startsWith("Sampling cancelled"), e.msg);
+        assert(terminalChunks == 1, "Delivered more output after cancellation");
+        assert(e.chains[0].state == ChainState.succeeded && e.chains[1].state == ChainState.cancelled);
+        assert(getSize(e.chains[0].stdoutLog) == 1024 * 1024);
+    }
+
+    write(input.path, "wait");
+    o.timeout = 500.msecs;
+    try { runSample(thisExePath(), input, root, o); assert(0); }
+    catch (SamplingException e)
+    {
+        import std.algorithm : canFind;
+        assert(e.msg.canFind("timed out"));
+        assert(e.chains[0].state == ChainState.cancelled && e.chains[2].state == ChainState.queued);
+        assert(e.chains[0].elapsed > 0.msecs && exists(e.chains[0].stdoutLog));
+    }
+    o.timeout = 0.msecs;
+    o.onProgress = (event) { throw new Exception("observer stopped"); };
+    try { runSample(thisExePath(), input, root, o); assert(0); }
+    catch (SamplingException e)
+    {
+        import std.algorithm : canFind;
+        assert(e.msg.canFind("observer stopped"));
+        assert(e.chains[0].state == ChainState.cancelled && e.chains[1].state == ChainState.queued);
+    }
+    o.onProgress = null;
 
     write(input.path, "fail");
     try { runSample(thisExePath(), input, root, o); assert(0); }
@@ -190,6 +265,22 @@ private int fakeChild(string[] args)
         return 0;
     }
     if (scenario == "fail" && id == "1") return 17;
+    if (scenario == "terminal backlog" && id == "1")
+    {
+        auto sibling = buildPath(dirName(getcwd()), "chain-2", "ready");
+        auto deadline = MonoTime.currTime + 10.seconds;
+        while (!exists(sibling) && MonoTime.currTime < deadline) Thread.sleep(5.msecs);
+        enforce(exists(sibling));
+        stdout.write("x".replicate(1024 * 1024));
+        return 0;
+    }
+    if (scenario == "live")
+    {
+        stdout.write("progress");
+        stdout.flush();
+        while (!exists(input ~ ".ack")) Thread.sleep(10.msecs);
+        return 0;
+    }
     if (scenario == "cancel" && id == "1") write(input ~ ".started", "ready");
     if (scenario != "success") { Thread.sleep(15.seconds); return 1; }
 
