@@ -1,6 +1,8 @@
 /// File-oriented sampling and in-memory fits.
 module cmdstan.sampling;
 
+public import cmdstan.hmc : AdaptOptions, HmcOptions, Metric, Sampler;
+import cmdstan.hmc : prepareMetrics, realArg, samplerArgs, validateHmc;
 import cmdstan.csv : ChainDraws, readSampleCsv;
 import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory;
 import cmdstan.json : JsonFile, writeStanJson;
@@ -15,6 +17,7 @@ import std.process : Pid, ProcessException, spawnProcess, wait, kill, Config;
 import std.random : uniform;
 import std.stdio : File, stdin;
 import std.traits : isArray, Unqual;
+import std.typecons : Nullable;
 
 class SamplingException : Exception
 {
@@ -45,6 +48,20 @@ struct SampleOptions
     /// Maximum threads per chain process, from 1 (default) to int.max.
     /// Values above one require a model compiled with Stan thread support.
     uint threadsPerChain = 1;
+    /// Optional distinct CmdStan chain IDs in launch order, from 0 to int.max.
+    /// An empty list uses 1 through chains.
+    uint[] chainIds;
+    /// Optional radius of random initialization on the unconstrained scale.
+    /// Zero initializes all parameters at zero. Mutually exclusive with zeroInit and initial files.
+    Nullable!double initRadius;
+    /// Sampling algorithm. CmdStan's default uses adaptive NUTS.
+    Sampler sampler;
+    /// HMC tuning parameters. Leave empty for fixed-parameter sampling.
+    HmcOptions hmc;
+    /// Output significant digits, from 0 to 18, or -1 for the platform default.
+    int sigFigs = 17;
+    /// CmdStan iteration reporting interval written to each chain's stdout log. Zero disables it.
+    uint refresh;
 }
 
 enum ChainState { queued, running, succeeded, failed, cancelled }
@@ -56,6 +73,8 @@ struct ChainRun
     int exitCode;
     string csv, stdoutLog, stderrLog;
     string[] argv;
+    /// Adapted metric JSON when saveMetric is requested, otherwise empty.
+    string metricFile;
 }
 
 struct SampleRun
@@ -69,8 +88,8 @@ struct SampleRun
         executable = Existing compiled model.
         data = Existing Stan JSON file, owned by the caller.
         outputDir = Parent directory for a new retained run directory.
-        options = Sampling configuration. Chain IDs start at one.
-    Returns: Artifact paths and process metadata for all chains in ID order.
+        options = Sampling configuration. By default chain IDs start at one.
+    Returns: Artifact paths and process metadata for all chains in launch order.
     Throws: SamplingException for invalid options, cancellation, or child failure.
 +/
 SampleRun runSample(string executable, JsonFile data, string outputDir, SampleOptions options = SampleOptions.init)
@@ -83,11 +102,11 @@ SampleRun runSample(string executable, JsonFile data, string outputDir, SampleOp
         executable = Existing compiled model.
         data = Caller-owned Stan data file.
         outputDir = Parent directory for a new retained run.
-        options = Sampling configuration. zeroInit must be false.
+        options = Sampling configuration. Leave zeroInit false and initRadius unset.
         initial = One file shared across chains, or exactly one file per chain
             in launch order. Names must end in .json. Relative paths start at
             the caller's working directory.
-    Returns: Retained artifacts and process metadata in chain ID order.
+    Returns: Retained artifacts and process metadata in launch order.
     Throws: SamplingException for invalid options, missing files, cancellation
         or a failed child. The caller retains ownership of all input files.
 +/
@@ -108,7 +127,8 @@ private SampleRun runFiles(string executable, JsonFile data, string outputDir, S
 
 private string[] initialPaths(I)(auto ref const I initial, SampleOptions o, string directory)
 {
-    enforce!SamplingException(!o.zeroInit, "Explicit initialization conflicts with zeroInit");
+    enforce!SamplingException(!o.zeroInit && o.initRadius.isNull,
+                              "Explicit initialization conflicts with zeroInit or initRadius");
     static if (isArray!I)
     {
         enforce!SamplingException(initial.length == o.chains, "Expected one initialization per chain");
@@ -149,19 +169,38 @@ private void validate(string exe, JsonFile data, SampleOptions o)
                               "threadsPerChain must be between 1 and int.max");
     enforce!SamplingException(o.chains <= int.max && o.samples <= int.max &&
                               o.warmup <= int.max && o.thin <= int.max, "Counts exceed CmdStan integer range");
+    if (o.chainIds.length)
+    {
+        enforce!SamplingException(o.chainIds.length == o.chains, "Expected one ID per chain");
+        bool[uint] seen;
+        foreach (id; o.chainIds)
+        {
+            enforce!SamplingException(id <= int.max && id !in seen, "Expected distinct nonnegative CmdStan chain IDs");
+            seen[id] = true;
+        }
+    }
+    import std.math : isFinite;
+    enforce!SamplingException(o.initRadius.isNull || (!o.zeroInit && o.initRadius.get >= 0 &&
+        o.initRadius.get.isFinite), "initRadius must be finite, nonnegative, and used without zeroInit");
+    enforce!SamplingException(o.sigFigs >= -1 && o.sigFigs <= 18, "sigFigs must be between -1 and 18");
+    enforce!SamplingException(o.refresh <= int.max, "refresh exceeds CmdStan integer range");
+    validateHmc(o.sampler, o.hmc, o.chains, o.warmup);
 }
 
 private string[] command(string exe, string data, string csv, SampleOptions o, uint id, uint seed,
-                         string[] paths)
+                         string[] paths, size_t index)
 {
     auto args = [exe, "sample", "num_samples=" ~ o.samples.to!string,
                  "num_warmup=" ~ o.warmup.to!string, "thin=" ~ o.thin.to!string,
-                 o.saveWarmup ? "save_warmup=1" : "save_warmup=0", "id=" ~ id.to!string,
-                 "random", "seed=" ~ seed.to!string, "data", "file=" ~ data];
+                 o.saveWarmup ? "save_warmup=1" : "save_warmup=0"];
+    args ~= samplerArgs(o.sampler, o.hmc, index);
+    args ~= ["id=" ~ id.to!string, "random", "seed=" ~ seed.to!string, "data", "file=" ~ data];
     if (o.zeroInit) args ~= "init=0";
+    if (!o.initRadius.isNull) args ~= "init=" ~ realArg(o.initRadius.get);
     if (o.threadsPerChain > 1) args ~= "num_threads=" ~ o.threadsPerChain.to!string;
-    if (paths.length) args ~= "init=" ~ paths[paths.length == 1 ? 0 : id - 1];
-    return args ~ ["output", "file=" ~ csv, "sig_figs=17", "refresh=0", "save_cmdstan_config=1"];
+    if (paths.length) args ~= "init=" ~ paths[paths.length == 1 ? 0 : index];
+    return args ~ ["output", "file=" ~ csv, "sig_figs=" ~ o.sigFigs.to!string,
+                   "refresh=" ~ o.refresh.to!string, "save_cmdstan_config=1"];
 }
 
 version (Windows)
@@ -181,11 +220,12 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
     run.directory = directory;
     run.seed = o.seed ? o.seed : uniform!"[]"(1u, uint.max);
     run.chains.length = o.chains;
-    foreach (i, ref c; run.chains) c.id = cast(uint)i + 1;
+    foreach (i, ref c; run.chains) c.id = o.chainIds.length ? o.chainIds[i] : cast(uint)i + 1;
     Pid[] children = new Pid[o.chains];
     size_t next, active;
     try
     {
+        o.hmc.metricFiles = prepareMetrics(o.hmc, directory);
         while (next < o.chains || active)
         {
             enforce!SamplingException(o.cancellation is null || !o.cancellation.cancelled, "Sampling cancelled");
@@ -198,7 +238,8 @@ private SampleRun executeChains(string exe, string data, string directory, Sampl
                 c.csv = buildPath(cwd, "draws.csv");
                 c.stdoutLog = buildPath(cwd, "stdout.log");
                 c.stderrLog = buildPath(cwd, "stderr.log");
-                c.argv = command(exe, data, c.csv, o, c.id, run.seed, paths);
+                c.argv = command(exe, data, c.csv, o, c.id, run.seed, paths, next);
+                if (o.hmc.adapt.saveMetric) c.metricFile = buildPath(cwd, "draws_metric.json");
                 auto outFile = File(c.stdoutLog, "wb");
                 auto errFile = File(c.stderrLog, "wb");
                 children[next] = spawnProcess(c.argv, stdin, outFile, errFile,
@@ -461,6 +502,8 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
 package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOptions o,
                                   auto ref const I initial)
 {
+    enforce!SamplingException(!o.hmc.adapt.saveMetric || o.outputDir.length,
+                              "Saving adapted metric files requires outputDir");
     auto directory = newDirectory(o.outputDir, "run-");
     JsonFile input;
     string[] paths;
@@ -484,7 +527,8 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
         auto draws = readSampleCsv(c.csv);
         enforce!SamplingException(draws.chainId == c.id &&
             draws.sampleCount == 1 + (o.samples - 1) / o.thin &&
-            draws.warmupCount == (o.saveWarmup && o.warmup ? 1 + (o.warmup - 1) / o.thin : 0),
+            draws.warmupCount == (o.sampler != Sampler.fixedParam && o.saveWarmup && o.warmup ?
+                                  1 + (o.warmup - 1) / o.thin : 0),
             "Unexpected chain ID or draw counts in " ~ c.csv);
         fit.append(draws, c.csv);
     }

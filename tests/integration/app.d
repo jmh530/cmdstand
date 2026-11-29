@@ -422,6 +422,62 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     return hit; // Sample this private copy after the original and replacement have closed.
 }
 
+private void checkSamplerControls(CompiledModel model, JsonFile data, string root)
+{
+    import std.exception : assertThrown;
+    auto seed = 412u;
+    SampleOptions o;
+    o.seed = seed;
+    o.chains = o.parallelChains = 2;
+    o.chainIds = [7u, 3u];
+    o.warmup = 80;
+    o.samples = 8;
+    o.refresh = 2;
+    o.initRadius = 0.25;
+    o.hmc.maxDepth = 4;
+    o.hmc.stepSize = 0.0625;
+    o.hmc.stepSizeJitter = 0.125;
+    o.hmc.adapt.delta = 0.875;
+    o.hmc.adapt.initBuffer = 15;
+    o.hmc.adapt.window = 20;
+    o.hmc.adapt.termBuffer = 10;
+    o.hmc.metric = Metric.dense;
+    o.hmc.adapt.saveMetric = true;
+    assertThrown!SamplingException(model.sample(data, o));
+    o.outputDir = root;
+    auto fit = model.sample(data, o);
+    assert(fit.chainCount == 2);
+    JsonFile[] metrics;
+    foreach (i, chain; fit.artifacts.chains)
+    {
+        assert(fit.chain(i).chainId == o.chainIds[i] && fit.chain(i).sampleCount == o.samples);
+        auto comments = fit.chain(i).comments;
+        assert(comments.canFind("delta = 0.875") && comments.canFind("max_depth = 4"));
+        assert(comments.canFind("metric = dense_e") && comments.canFind("stepsize_jitter = 0.125"));
+        auto metric = parseJSON(readText(chain.metricFile));
+        assert(metric["inv_metric"].array.length == 1 && metric["inv_metric"][0].array.length == 1);
+        assert(readText(chain.stdoutLog).canFind("Iteration:"));
+        metrics ~= JsonFile(chain.metricFile);
+    }
+    o.sampler = Sampler.staticHmc;
+    o.warmup = 0;
+    o.hmc = HmcOptions.init;
+    o.hmc.adapt.engaged = false;
+    o.hmc.metric = Metric.dense;
+    o.hmc.metricFiles = metrics;
+    o.hmc.integrationTime = 1.5;
+    o.hmc.stepSize = 0.125;
+    auto stat = model.sample(data, o);
+    foreach (i, chain; stat.artifacts.chains)
+    {
+        auto supplied = buildPath(stat.artifacts.directory, "metric-" ~ i.to!string ~ ".json");
+        assert(chain.argv.canFind("metric_file=" ~ supplied));
+        auto inverse = parseJSON(readText(supplied));
+        assert(inverse.object.length == 1 && inverse["inv_metric"] == parseJSON(readText(metrics[i].path))["inv_metric"]);
+        assert(stat.chain(i).comments.canFind("engine = static") && stat.chain(i).comments.canFind("int_time = 1.5"));
+    }
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -479,6 +535,7 @@ void main(string[] args)
     writeStanJson(input.path, data);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
+    checkSamplerControls(model, input, root);
 
     SampleOptions o;
     o.chains = o.parallelChains = 2;
@@ -554,6 +611,14 @@ void main(string[] args)
         "output", "file=" ~ fixedCsv], null, Config.none, size_t.max, root);
     enforce(fixedRun.status == 0, fixedRun.output);
     auto fixedChain = readSampleCsv(fixedCsv);
+    SampleOptions fixedOptions;
+    fixedOptions.sampler = Sampler.fixedParam;
+    fixedOptions.warmup = 100;
+    fixedOptions.samples = 3;
+    fixedOptions.thin = 2;
+    fixedOptions.saveWarmup = true;
+    auto fixedFit = fixedModel.sample(input, fixedOptions);
+    assert(fixedFit.chain(0).warmupCount == 0 && fixedFit.chain(0).column("m.2.3") == fixedChain.column("m.2.3"));
     assert(fixedChain.comments.canFind("model = fixed_draws_model"));
     assert(fixedChain.column("included_value") == [5, 5]);
     assert(fixedChain.column("x") == [42, 42] && fixedChain.warmupCount == 0);

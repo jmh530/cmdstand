@@ -91,6 +91,7 @@ int main(string[] args)
         scope (exit) chdir(previous);
         SampleOptions serial;
         serial.chains = 2;
+        serial.chainIds = [8u, 0u];
         JsonFile[] initial = [JsonFile("start one.json"), JsonFile("start two.json")];
         write(initial[0].path, "first");
         write(initial[1].path, "second");
@@ -98,6 +99,7 @@ int main(string[] args)
         auto perChain = runSample(thisExePath(), input, root, serial, initial);
         assert(readText(perChain.chains[0].csv) == "first");
         assert(readText(perChain.chains[1].csv) == "second");
+        assert(perChain.chains[0].id == 8 && perChain.chains[1].id == 0);
         auto sharedRun = runSample(thisExePath(), input, root, serial, initial[0]);
         foreach (c; sharedRun.chains) assert(readText(c.csv) == "first");
         assertThrown!SamplingException(runSample(thisExePath(), input, root, serial, initial[0 .. 1]));
