@@ -258,6 +258,22 @@ auto stan = CmdStan.discover();
 write(stan.diagnose("runs/chain-1/draws.csv", "runs/chain-2/draws.csv"));
 ```
 
+## Optimize a model
+
+Use `model.optimize` to find a mode. The default L-BFGS objective uses the constrained density; setting `jacobian` to true includes the change of variables to the unconstrained scale. Each row represents an optimizer estimate. With `saveIterations` enabled, `estimate` always reads the final row.
+
+```d
+OptimizeOptions opt;
+opt.algorithm = Optimizer.lbfgs;
+opt.saveIterations = true;
+opt.run.initRadius = 0.0;
+auto mode = model.optimize(data, opt);
+double theta = mode.estimate("theta");
+auto history = mode.iterations.column("theta");
+```
+
+Check `mode.converged` before using the estimate. CmdStan returns a final row even when the optimizer reaches its iteration limit (termination code 40). Set `opt.run.outputDir` to keep the CSV and logs. Alternatively, `runOptimize` operates on a compiled executable and JSON file, and `readOptimization` imports an existing optimize-method CSV.
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.

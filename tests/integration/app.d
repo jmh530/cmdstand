@@ -410,6 +410,32 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     return hit; // Sample this private copy after the original and replacement have closed.
 }
 
+private void checkOptimization(CompiledModel model, JsonFile data, string root)
+{
+    import std.math : isClose;
+    foreach (algorithm; [Optimizer.lbfgs, Optimizer.bfgs, Optimizer.newton])
+    {
+        OptimizeOptions o;
+        o.algorithm = algorithm;
+        o.run.initRadius = 0.0;
+        o.run.seed = 12345u;
+        o.saveIterations = true;
+        if (algorithm == Optimizer.newton) o.iterations = 1;
+        auto result = model.optimize(data, o);
+        assert(result.algorithm == algorithm && !result.jacobian);
+        assert(!result.artifacts.directory.length && result.iterations.rowCount > 1);
+        if (algorithm == Optimizer.newton)
+            assert(!result.converged && result.terminationCode == 40);
+        else assert(result.converged && isClose(result.estimate("theta"), 0.2, 1e-4, 1e-5));
+    }
+    OptimizeOptions adjusted;
+    adjusted.jacobian = true;
+    auto files = runOptimize(model.executable, data, root, adjusted);
+    auto result = readOptimization(files.csv);
+    assert(result.jacobian && result.iterations.rowCount == 1);
+    assert(isClose(result.estimate("theta"), 0.25, 1e-4, 1e-5));
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -463,6 +489,7 @@ void main(string[] args)
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
+    checkOptimization(model, input, root);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
 
