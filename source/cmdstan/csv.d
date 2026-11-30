@@ -642,7 +642,10 @@ struct MethodTable
 package(cmdstan) struct MethodCsv
 {
     MethodTable table;
+    // ADVI writes one transformed variational location before its draws.
+    MethodTable estimate;
     string[string] settings;
+    string[] comments;
 }
 
 private void readSetting(ref string[string] settings, string comment)
@@ -654,6 +657,19 @@ private void readSetting(ref string[string] settings, string comment)
     settings[comment[0 .. eq].strip] = value;
 }
 
+private size_t variationalDrawCount(const string[string] settings,
+                                    const size_t[string] columns, string path)
+{
+    auto algorithm = settings.get("algorithm", "");
+    enforce!CsvException(algorithm == "meanfield" || algorithm == "fullrank",
+                         path ~ ": invalid variational algorithm");
+    foreach (label; ["lp__", "log_p__", "log_g__"])
+        enforce!CsvException(label in columns, path ~ ": missing variational column " ~ label);
+    auto count = countSetting(settings, "output_samples", path);
+    enforce!CsvException(count > 0, path ~ ": expected positive output_samples");
+    return count;
+}
+
 package(cmdstan) MethodCsv readMethodCsv(string path, string method)
 {
     auto file = File(path, "rb");
@@ -662,6 +678,7 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
     scope (exit) freeLocale(locale);
     MethodCsv result;
     auto table = &result.table;
+    const advi = method == "variational";
     bool header;
     size_t count;
     foreach (raw; file.byLine())
@@ -670,8 +687,12 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
         if (!line.length) continue;
         if (line[0] == '#')
         {
-            if (header) continue;
-            readSetting(result.settings, line[1 .. $].strip.idup);
+            if (!header || advi)
+            {
+                auto comment = line[1 .. $].strip.idup;
+                if (!header) readSetting(result.settings, comment);
+                if (advi) result.comments ~= comment;
+            }
             continue;
         }
         if (header) { ++count; continue; }
@@ -686,10 +707,20 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
     }
     enforce!CsvException(header && result.settings.get("method", "") == method,
                          path ~ ": expected " ~ method ~ " output");
-    table.rows = count;
-    enforce!CsvException(table.rows <= file.size / table.labels.length &&
-                         table.rows <= size_t.max / double.sizeof / table.labels.length,
+    enforce!CsvException(count <= file.size / table.labels.length &&
+                         count <= size_t.max / double.sizeof / table.labels.length,
                          path ~ ": output too large");
+    const size_t firstDraw = advi ? 1 : 0;
+    if (advi)
+    {
+        enforce!CsvException(count > 0, path ~ ": missing variational estimate");
+        enforce!CsvException(count - 1 == variationalDrawCount(result.settings, table.indices, path),
+                             path ~ ": unexpected number of variational draws after the location row");
+        result.estimate = *table;
+        result.estimate.rows = 1;
+        result.estimate.values.length = table.labels.length;
+    }
+    table.rows = count - firstDraw;
     table.values.length = table.rows * table.labels.length;
     file.rewind();
     header = false;
@@ -701,6 +732,8 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
         if (!line.length || line[0] == '#') continue;
         if (!header) { header = true; continue; }
         enforce!CsvException(row < count, path ~ ": extra row");
+        auto destination = row < firstDraw ? &result.estimate : table;
+        const targetRow = row < firstDraw ? 0 : row - firstDraw;
         size_t col;
         foreach (field; line.splitter(','))
         {
@@ -711,7 +744,7 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
             {
                 throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid " ~ table.labels[col]);
             }
-            table.values[col * table.rows + row] = value;
+            destination.values[col * destination.rows + targetRow] = value;
             ++col;
         }
         enforce!CsvException(col == table.labels.length, path ~ ": missing column");
@@ -755,11 +788,11 @@ package(cmdstan) size_t stageFittedCsv(string path, string destination)
         {
             auto labels = line.idup.split(",");
             width = labels.length;
-            bool[string] seen;
+            size_t[string] seen;
             foreach (i, label; labels)
             {
                 check(label.length && label == label.strip && label !in seen, "invalid fitted CSV header");
-                seen[label] = true;
+                seen[label] = i;
                 if (label == "converged__") statusIndex = i;
             }
             auto method = settings.get("method", "");
@@ -774,6 +807,10 @@ package(cmdstan) size_t stageFittedCsv(string path, string destination)
                     finalOnly = true;
                     check("lp__" in seen && statusIndex < width, "missing optimizer columns");
                     allowHistory = optimizerAllowsHistory(settings, path);
+                    break;
+                case "variational":
+                    skipped = 1; // The transformed variational location precedes the draws.
+                    expectedSamples = variationalDrawCount(settings, seen, path);
                     break;
                 case "":
                     check(!settings.length, "missing fitted method");
@@ -866,6 +903,25 @@ unittest
     write(source, optimizer ~ columns ~ "-9,0,1\n-2,31,2\n");
     assert(stageFittedCsv(source, staged) == 1);
     assert(readText(staged) == columns ~ "-2,31,2\n");
+    enum advi = "# method = variational\n# algorithm = meanfield\n# output_samples = 2\n";
+    enum adviHeader = "lp__,log_p__,log_g__,theta\n";
+    enum location = "0,0,0,42\n";
+    enum draws = "0,-1,-2,1.0000000000000002\n0,-3,-4,-0\n";
+    write(source, advi ~ adviHeader ~ "# Stepsize adaptation complete.\n" ~ location ~ draws);
+    assert(stageFittedCsv(source, staged) == 2);
+    assert(readText(staged) == adviHeader ~ draws);
+    foreach (broken; [advi ~ adviHeader ~ draws, advi ~ adviHeader ~ location ~ draws ~ location,
+                      advi ~ adviHeader ~ "0,0,0,invalid\n" ~ draws,
+                      advi ~ "lp__,g__,log_g__,theta\n" ~ location ~ draws,
+                      "# method = variational\n# algorithm = unknown\n# output_samples = 2\n" ~
+                          adviHeader ~ location ~ draws,
+                      "# method = variational\n# algorithm = fullrank\n# output_samples = 0\n" ~
+                          adviHeader ~ location])
+    {
+        write(source, broken);
+        assertThrown!CsvException(stageFittedCsv(source, staged));
+        assertThrown!CsvException(readMethodCsv(source, "variational"));
+    }
     foreach (broken; [sample ~ header ~ retained, sample ~ header ~ retained ~ retained ~ "1,2\n",
                       optimizer ~ columns ~ "0,0,1\n", optimizer ~ columns ~ "0,31,1\n-2,31,2\n",
                       optimizer ~ "# save_iterations = 0\n" ~ columns ~ "0,0,1\n-2,31,2\n",

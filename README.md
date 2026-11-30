@@ -298,12 +298,32 @@ auto predictions = predict.generateQuantities(Prediction(20), fit, options);
 auto successes = predictions.groups[0].column("successes");
 ```
 
-The prediction model must accept the original parameters in the same declaration order. Its data and generated quantities may change. Each output group corresponds to one supplied file, in order. A sampling CSV contributes its draws after warmup. An optimization CSV contributes only its final estimate, including when it contains iteration history. Check `mode.converged` before using that estimate.
+The prediction model must accept the original parameters in the same declaration order. Its data and generated quantities may change. Each output group corresponds to one supplied file, in order. A sampling CSV contributes its draws after warmup. An optimization CSV contributes only its final estimate, including when it contains iteration history. Check `mode.converged` before using that estimate. A variational CSV contributes its approximate posterior draws after the location row.
 
 Set `options.run.outputDir` to retain prediction files for use with `readGeneratedQuantities`. Otherwise the returned tables own the decoded values and the successful run's temporary files are removed. To try the example with an existing CmdStan installation, run this command from the repository root with the included Bernoulli fixture.
 
 ```sh
 dub run --root=examples/predict -- examples/predict/predict.stan tests/fixtures/bernoulli-2.39.0.csv
+```
+
+## Variational inference
+
+Use `model.variational(data, options)` with `VariationalOptions` to fit a mean-field or full-rank approximation. The `estimate` table has one row evaluated at the fitted location on the unconstrained scale and transformed by the model. The `draws` table contains only generated approximate posterior draws. Set `options.run.outputDir` before fitting to retain the progress log. If `fit.termination` is `VariationalTermination.iterationLimit`, inspect that log before using the approximation.
+
+```d
+VariationalOptions opt;
+opt.algorithm = VariationalAlgorithm.fullrank;
+opt.outputSamples = 500;
+opt.run.outputDir = "results";
+opt.run.seed = 12345u;
+auto approximation = model.variational(data, opt);
+auto theta = approximation.draws.column("theta");
+```
+
+Open the saved fit with `readVariational(approximation.artifacts.csv, approximation.artifacts.stdoutLog)`. Without the optional log, the termination reason is unknown. To generate predictions with the model and data above, pass `[approximation.artifacts.csv]` as the fitted input to `predict.generateQuantities(Prediction(20), [approximation.artifacts.csv])`. For an end-to-end example with both algorithms, run the following command from the repository root.
+
+```sh
+dub run --root=examples/inference-methods -- examples/bernoulli/bernoulli.stan
 ```
 
 ## Development

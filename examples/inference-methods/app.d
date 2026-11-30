@@ -1,0 +1,26 @@
+import cmdstan;
+import std.algorithm : sum;
+import std.exception : enforce;
+import std.stdio : writefln;
+
+void main(string[] args)
+{
+    enforce(args.length == 2, "Supply the path to examples/bernoulli/bernoulli.stan");
+    auto model = CmdStan.discover().compile(args[1]);
+    scope (exit) model.close();
+
+    struct Survey { int N; int[] y; }
+    auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+    foreach (algorithm; [VariationalAlgorithm.meanfield, VariationalAlgorithm.fullrank])
+    {
+        VariationalOptions options;
+        options.algorithm = algorithm;
+        options.run.seed = 431u;
+        options.outputSamples = 500;
+        auto fit = model.variational(data, options);
+        auto theta = fit.draws.column("theta");
+        writefln("%s (%s), theta at fitted location = %.4f, mean of %s draws = %.4f",
+                 algorithm, fit.termination, fit.estimate.column("theta")[0],
+                 theta.length, theta.sum / theta.length);
+    }
+}
