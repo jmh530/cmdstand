@@ -408,6 +408,11 @@ package string tail(string path)
 struct SampleFit
 {
     private ChainDraws[] draws;
+    private string[] sourceFiles;
+    /// Returns: Borrowed CSV paths in fit order for retained or imported draws.
+    /// Transient fits have an empty list. Callers keep files available and
+    /// unchanged when using them for a later CmdStan operation.
+    @property const(string)[] csvPaths() const @safe pure nothrow { return sourceFiles; }
     /// Common seed. Zero also denotes missing or differing seeds in an imported fit.
     uint seed;
     /// Retained run metadata, empty for a transient run or an imported fit.
@@ -438,8 +443,8 @@ struct SampleFit
             Native multi-chain files must be identifiable by their output names.
     Returns: An in-memory fit owning the decoded sampling and warmup draws.
         A common recorded seed is exposed through seed, otherwise seed is zero.
-        No process artifacts are created. The files can be closed or removed
-        by their owner after import.
+        The caller owns the input files. In-memory analysis can continue after
+        removing them. Keep them at their original paths for generated quantities.
     Throws: SamplingException for empty input, invalid seed metadata, or
         incompatible chains. CsvException or an I/O exception for invalid
         or unreadable sampling CSVs.
@@ -472,6 +477,7 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
         if (!fit.draws.length) fit.seed = seed;
         else if (fit.seed != seed) fit.seed = 0;
         fit.append(chain, path);
+        fit.sourceFiles ~= fullPath(path);
     }
     return fit;
 }
@@ -482,6 +488,18 @@ unittest
     auto fit = readSampleFit("tests/fixtures/matrix.csv");
     assert(fit.chainCount == 1 && fit.chain(0).chainId == 7);
     assert(fit.chain(0).variable("m").series(1, 2) == [23, 123]);
+}
+
+version (Windows) unittest
+{
+    import std.file : getcwd;
+    import std.path : driveName;
+    auto drive = driveName(getcwd());
+    if (drive.length == 2 && drive[1] == ':')
+    {
+        auto fit = readSampleFit(drive ~ `tests\fixtures\matrix.csv`);
+        assert(readSampleFit(fit.csvPaths).chain(0).chainId == fit.chain(0).chainId);
+    }
 }
 
 unittest
@@ -500,6 +518,7 @@ unittest
     write(b, second);
     const paths = [b, a];
     auto fit = readSampleFit(paths);
+    assert(fit.csvPaths == paths);
     assert(fit.chainCount == 2 && fit.chain(0).chainId == 2 && fit.chain(1).chainId == 7);
     assert(fit.seed == 12 && !fit.artifacts.directory.length);
     assertThrown!SamplingException(readSampleFit());
@@ -542,7 +561,7 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
 {
     import std.algorithm : endsWith, startsWith;
     import std.conv : ConvException;
-    import std.path : absolutePath, baseName, extension, stripExtension;
+    import std.path : baseName, extension, stripExtension;
     import std.string : indexOf, replace, split;
     auto name = baseName(path);
     auto output = chain.outputFile.replace("\\", "/");
@@ -555,7 +574,7 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
     {
         auto names = output.split(",");
         enforce!SamplingException(names.length == count, invalid);
-        auto actual = absolutePath(path).replace("\\", "/");
+        auto actual = fullPath(path).replace("\\", "/");
         size_t match, matches, best;
         foreach (i, recorded; names)
         {
@@ -620,7 +639,11 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
         fit.append(draws, c.csv);
     }
     fit.seed = run.seed;
-    if (o.outputDir.length) fit.artifacts = run;
+    if (o.outputDir.length)
+    {
+        fit.artifacts = run;
+        foreach (ref child; run.chains) fit.sourceFiles ~= child.csv;
+    }
     else removeArtifactDirectory(directory);
     return fit;
 }

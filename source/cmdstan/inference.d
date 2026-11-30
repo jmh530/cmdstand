@@ -1,7 +1,7 @@
 /// Process artifacts and settings for single CmdStan method invocations.
 module cmdstan.inference;
 
-import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
+import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory;
 import cmdstan.json : JsonFile, writeStanJson;
 import cmdstan.sampling : Cancellation, ChainRun, finishChild, tail;
 import core.thread : Thread;
@@ -9,7 +9,7 @@ import core.time : Duration, MonoTime, msecs;
 import std.conv : to;
 import std.exception : enforce, basicExceptionCtors;
 import std.file : exists, isFile;
-import std.path : absolutePath, buildPath;
+import std.path : buildPath;
 import std.process : Config, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.typecons : Nullable;
@@ -61,7 +61,7 @@ struct InferenceOptions
 package(cmdstan) string inputPath(string path)
 {
     enforce!InferenceException(path.length && exists(path) && isFile(path), "Missing input file: " ~ path);
-    return absolutePath(path);
+    return fullPath(path);
 }
 
 package(cmdstan) void addOption(T)(ref string[] args, string key, Nullable!T value)
@@ -77,10 +77,12 @@ package(cmdstan) void addOption(T)(ref string[] args, string key, Nullable!T val
 }
 
 package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T data,
-        string[] methodArgs, InferenceOptions options)
+        string[] methodArgs, InferenceOptions options,
+        scope string[] delegate(string directory) stageArguments = null)
 {
     import std.math : isFinite;
-    auto argv = [inputPath(executable)] ~ methodArgs;
+    auto exe = inputPath(executable);
+    string[] common;
     enforce!InferenceException(options.sigFigs >= -1 && options.sigFigs <= 18 && options.refresh >= 0,
                                "Invalid output precision or refresh interval");
     enforce!InferenceException(options.threads > 0 && options.timeout >= Duration.zero,
@@ -95,25 +97,30 @@ package(cmdstan) MethodRun executeMethod(T)(string executable, auto ref const T 
         import std.algorithm : endsWith;
         auto initial = inputPath(options.initial.path);
         enforce!InferenceException(initial.endsWith(".json"), "Initialization file must end in .json: " ~ initial);
-        argv ~= "init=" ~ initial;
+        common ~= "init=" ~ initial;
     }
-    addOption(argv, "init", options.initRadius);
-    if (!options.seed.isNull) argv ~= ["random", "seed=" ~ options.seed.get.to!string];
-    if (options.threads > 1) argv ~= "num_threads=" ~ options.threads.to!string;
+    addOption(common, "init", options.initRadius);
+    if (!options.seed.isNull) common ~= ["random", "seed=" ~ options.seed.get.to!string];
+    if (options.threads > 1) common ~= "num_threads=" ~ options.threads.to!string;
     string input;
     static if (is(T == JsonFile)) input = inputPath(data.path);
     MethodRun run;
     run.directory = newDirectory(options.outputDir, "run-");
-    static if (!is(T == JsonFile))
     {
         scope (failure) removeArtifactDirectory(run.directory);
-        input = "data.json";
-        writeStanJson(buildPath(run.directory, input), data);
+        static if (!is(T == JsonFile))
+        {
+            input = "data.json";
+            writeStanJson(buildPath(run.directory, input), data);
+        }
+        if (stageArguments !is null) methodArgs ~= stageArguments(run.directory);
+        enforce!InferenceException(options.cancellation is null || !options.cancellation.cancelled,
+                                   "Inference cancelled");
     }
     run.csv = buildPath(run.directory, "output.csv");
     run.stdoutLog = buildPath(run.directory, "stdout.log");
     run.stderrLog = buildPath(run.directory, "stderr.log");
-    run.argv = argv ~ ["data", "file=" ~ input, "output", "file=output.csv",
+    run.argv = [exe] ~ methodArgs ~ common ~ ["data", "file=" ~ input, "output", "file=output.csv",
         "sig_figs=" ~ options.sigFigs.to!string, "refresh=" ~ options.refresh.to!string];
     try
     {

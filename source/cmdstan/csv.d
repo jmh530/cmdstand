@@ -55,6 +55,41 @@ package(cmdstan) struct SampleLayout
     string model, algorithm, engine;
     size_t samples, warmup, thin;
     bool saveWarmup;
+
+    private size_t saved(size_t count) const
+    {
+        return count / thin + (count % thin != 0);
+    }
+
+    private size_t savedWarmup() const
+    {
+        return saveWarmup && algorithm != "fixed_param" ? saved(warmup) : 0;
+    }
+}
+
+private size_t countSetting(const string[string] settings, string key, string path)
+{
+    auto value = key in settings;
+    enforce!CsvException(value !is null, path ~ ": missing " ~ key);
+    try { return (*value).to!size_t; }
+    catch (Exception) { throw new CsvException(path ~ ": invalid " ~ key); }
+}
+
+private bool flagSetting(const string[string] settings, string key, string path)
+{
+    auto value = settings.get(key, "");
+    enforce!CsvException(value == "0" || value == "1" || value == "false" || value == "true",
+                         path ~ ": invalid " ~ key);
+    return value == "1" || value == "true";
+}
+
+private SampleLayout sampleLayout(const string[string] settings, string path)
+{
+    auto thin = countSetting(settings, "thin", path);
+    enforce!CsvException(thin > 0, path ~ ": thin must be positive");
+    return SampleLayout(settings.get("model", ""), settings.get("algorithm", ""),
+        settings.get("engine", ""), countSetting(settings, "num_samples", path),
+        countSetting(settings, "num_warmup", path), thin, flagSetting(settings, "save_warmup", path));
 }
 
 /// CmdStan's elapsed time in seconds for one chain. Missing phases are null.
@@ -377,13 +412,6 @@ private ChainDraws readChain(File input, string path, ulong bytes)
         if (!condition)
             throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): " ~ detail);
     }
-    size_t number(string key)
-    {
-        auto value = key in settings;
-        check(value !is null, "missing " ~ key);
-        try { return (*value).to!size_t; }
-        catch (Exception) { throw new CsvException(path ~ ": invalid " ~ key); }
-    }
 
     foreach (raw; input.byLine())
     {
@@ -416,35 +444,25 @@ private ChainDraws readChain(File input, string path, ulong bytes)
         if (!chain.names.length)
         {
             check(settings.get("method", "") == "sample", "expected method=sample");
-            size_t thin = number("thin");
-            check(thin > 0, "thin must be positive");
-            size_t thinned(size_t count) { return count / thin + (count % thin != 0); }
-            auto samples = number("num_samples");
-            chain.savedSamples = thinned(samples);
-            auto save = settings.get("save_warmup", "");
-            check(save == "0" || save == "1" || save == "false" || save == "true",
-                  "invalid save_warmup");
-            auto warm = number("num_warmup");
-            chain.layout = SampleLayout(settings.get("model", ""), settings.get("algorithm", ""),
-                settings.get("engine", ""), samples, warm, thin, save == "1" || save == "true");
+            chain.layout = sampleLayout(settings, path);
+            chain.savedSamples = chain.layout.saved(chain.layout.samples);
+            chain.savedWarmup = chain.layout.savedWarmup;
             chain.recordedSeed = settings.get("seed", "");
             if ("max_depth" in settings)
             {
-                auto depth = number("max_depth");
+                auto depth = countSetting(settings, "max_depth", path);
                 check(depth > 0 && depth <= int.max, "invalid max_depth");
                 chain.maxDepth = cast(uint) depth;
             }
             if ("num_chains" in settings)
             {
-                auto count = number("num_chains");
+                auto count = countSetting(settings, "num_chains", path);
                 check(count > 0 && count <= uint.max, "invalid num_chains");
                 chain.nativeChainCount = cast(uint) count;
             }
-            if (chain.layout.saveWarmup && chain.layout.algorithm != "fixed_param")
-                chain.savedWarmup = thinned(warm);
             if ("id" in settings)
             {
-                auto id = number("id");
+                auto id = countSetting(settings, "id", path);
                 check(id <= uint.max, "invalid chain id");
                 chain.id = cast(uint) id;
                 chain.hasRecordedId = true;
@@ -627,6 +645,15 @@ package(cmdstan) struct MethodCsv
     string[string] settings;
 }
 
+private void readSetting(ref string[string] settings, string comment)
+{
+    auto eq = comment.indexOf('=');
+    if (eq < 0) return;
+    auto value = comment[eq + 1 .. $].strip;
+    if (value.endsWith("(Default)")) value = value[0 .. $ - "(Default)".length].strip;
+    settings[comment[0 .. eq].strip] = value;
+}
+
 package(cmdstan) MethodCsv readMethodCsv(string path, string method)
 {
     auto file = File(path, "rb");
@@ -644,15 +671,7 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
         if (line[0] == '#')
         {
             if (header) continue;
-            auto comment = line[1 .. $].strip.idup;
-            auto eq = comment.indexOf('=');
-            if (eq >= 0)
-            {
-                auto value = comment[eq + 1 .. $].strip;
-                if (value.endsWith("(Default)"))
-                    value = value[0 .. $ - "(Default)".length].strip;
-                result.settings[comment[0 .. eq].strip] = value;
-            }
+            readSetting(result.settings, line[1 .. $].strip.idup);
             continue;
         }
         if (header) { ++count; continue; }
@@ -700,6 +719,164 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
     }
     enforce!CsvException(row == count, path ~ ": incomplete file");
     return result;
+}
+
+// CmdStan's standalone GQ reader consumes every numeric row. Project a file
+// onto its retained draws, preserving numeric text at the original precision.
+package(cmdstan) size_t stageFittedCsv(string path, string destination)
+{
+    auto input = File(path, "rb");
+    auto output = File(destination, "wb");
+    auto locale = numericLocale();
+    enforce!CsvException(locale !is null, "Could not create C numeric locale");
+    scope (exit) freeLocale(locale);
+    string[string] settings;
+    size_t width, row, skipped, written, statusIndex = size_t.max;
+    bool finalOnly, allowHistory;
+    Nullable!size_t expectedSamples;
+    char[] finalRow;
+    double code;
+
+    void check(bool ok, lazy string detail)
+    {
+        enforce!CsvException(ok, path ~ ": " ~ detail);
+    }
+
+    foreach (raw; input.byLine())
+    {
+        auto line = raw.strip;
+        if (!line.length) continue;
+        if (line[0] == '#')
+        {
+            if (!width) readSetting(settings, line[1 .. $].strip.idup);
+            continue;
+        }
+        if (!width)
+        {
+            auto labels = line.idup.split(",");
+            width = labels.length;
+            bool[string] seen;
+            foreach (i, label; labels)
+            {
+                check(label.length && label == label.strip && label !in seen, "invalid fitted CSV header");
+                seen[label] = true;
+                if (label == "converged__") statusIndex = i;
+            }
+            auto method = settings.get("method", "");
+            switch (method)
+            {
+                case "sample":
+                    auto layout = sampleLayout(settings, path);
+                    skipped = layout.savedWarmup;
+                    expectedSamples = layout.saved(layout.samples);
+                    break;
+                case "optimize":
+                    finalOnly = true;
+                    check("lp__" in seen && statusIndex < width, "missing optimizer columns");
+                    allowHistory = optimizerAllowsHistory(settings, path);
+                    break;
+                case "":
+                    check(!settings.length, "missing fitted method");
+                    break;
+                default:
+                    throw new CsvException(path ~ ": unsupported fitted method " ~ method);
+            }
+            output.writeln(line);
+            continue;
+        }
+        if (finalOnly && row)
+        {
+            check(allowHistory, "unexpected optimizer history with save_iterations disabled");
+            check(code == 0, "invalid intermediate optimizer status");
+        }
+        size_t col;
+        foreach (token; line.splitter(','))
+        {
+            check(col < width, "extra fitted parameter column");
+            double value;
+            try { value = parseCell(token.strip, locale); }
+            catch (CsvException e)
+            {
+                throw new CsvException(path ~ ": invalid number at fitted row " ~ (row + 1).to!string ~
+                                       ", column " ~ (col + 1).to!string);
+            }
+            if (col == statusIndex) code = value;
+            ++col;
+        }
+        check(col == width, "missing fitted parameter column");
+        ++row;
+        if (row <= skipped) continue;
+        if (finalOnly)
+        {
+            finalRow.length = line.length;
+            finalRow[] = line[];
+        }
+        else
+        {
+            check(expectedSamples.isNull || written < expectedSamples.get, "extra fitted draw");
+            output.writeln(line);
+            ++written;
+        }
+    }
+    if (finalOnly && row)
+    {
+        check(terminalOptimizationCode(code), "optimizer output ends at an incomplete or failed iteration");
+        output.writeln(finalRow);
+        written = 1;
+    }
+    check(written > 0 && (expectedSamples.isNull || written == expectedSamples.get),
+          "unexpected number of fitted draws");
+    output.close();
+    return written;
+}
+
+package(cmdstan) bool optimizerAllowsHistory(const string[string] settings, string path)
+{
+    return "save_iterations" !in settings || flagSetting(settings, "save_iterations", path);
+}
+
+package(cmdstan) bool terminalOptimizationCode(double code)
+{
+    import std.algorithm : canFind;
+    return [10.0, 20, 21, 30, 31, 40].canFind(code);
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
+    import std.exception : assertThrown;
+    import std.file : readText, write;
+    import std.path : buildPath;
+    auto dir = newDirectory(null, "fitted-rows-");
+    scope (exit) removeArtifactDirectory(dir);
+    auto source = buildPath(dir, "source.csv"), staged = buildPath(dir, "staged.csv");
+    enum header = "a,b\n";
+    enum retained = "-0,1.0000000000000002\n1,2\n";
+    enum sample = "# method = sample\n# thin = 2 (Default)\n# save_warmup = 1\n" ~
+                  "# num_warmup = 3\n# num_samples = 3\n";
+    foreach (prefix; [sample ~ header ~ "8,8\n7,7\n# sampler note\n",
+                      sample ~ "# algorithm = fixed_param\n" ~ header, header])
+    {
+        write(source, prefix ~ retained);
+        assert(stageFittedCsv(source, staged) == 2);
+        assert(readText(staged) == header ~ retained);
+    }
+    enum optimizer = "# method = optimize\n";
+    enum columns = "lp__,converged__,theta\n";
+    write(source, optimizer ~ columns ~ "-9,0,1\n-2,31,2\n");
+    assert(stageFittedCsv(source, staged) == 1);
+    assert(readText(staged) == columns ~ "-2,31,2\n");
+    foreach (broken; [sample ~ header ~ retained, sample ~ header ~ retained ~ retained ~ "1,2\n",
+                      optimizer ~ columns ~ "0,0,1\n", optimizer ~ columns ~ "0,31,1\n-2,31,2\n",
+                      optimizer ~ "# save_iterations = 0\n" ~ columns ~ "0,0,1\n-2,31,2\n",
+                      optimizer ~ "theta\n1\n", "# num_warmup = 1\n" ~ header ~ retained,
+                      "# method = sample\n" ~ header, "a,a\n1,2\n",
+                      header ~ "1\n", header ~ "1,2,3\n", header ~ "invalid,0\n",
+                      header, "# method = variational\n" ~ header ~ retained])
+    {
+        write(source, broken);
+        assertThrown!CsvException(stageFittedCsv(source, staged));
+    }
 }
 
 /// Numeric stansummary output in upstream row and column order.

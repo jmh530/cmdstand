@@ -1,7 +1,7 @@
 /// Run CmdStan optimization and read constrained parameter estimates.
 module cmdstan.optimization;
 
-import cmdstan.csv : CsvException, MethodTable, readMethodCsv;
+import cmdstan.csv : CsvException, MethodTable, optimizerAllowsHistory, readMethodCsv, terminalOptimizationCode;
 import cmdstan.inference;
 import cmdstan.json : JsonFile;
 import cmdstan.model : CompiledModel;
@@ -78,15 +78,11 @@ OptimizationResult readOptimization(string path)
     auto codes = csv.table.column("converged__");
     foreach (prior; codes[0 .. $-1])
         enforce!CsvException(prior == 0, path ~ ": invalid intermediate optimizer status");
-    if (auto saved = "save_iterations" in csv.settings)
-    {
-        enforce!CsvException(["0", "1", "false", "true"].canFind(*saved),
-                             path ~ ": invalid save_iterations");
-        enforce!CsvException(codes.length == 1 || *saved == "1" || *saved == "true",
-                             path ~ ": unexpected optimizer history with save_iterations disabled");
-    }
+    auto allowHistory = optimizerAllowsHistory(csv.settings, path);
+    enforce!CsvException(codes.length == 1 || allowHistory,
+                         path ~ ": unexpected optimizer history with save_iterations disabled");
     auto code = codes[$-1];
-    enforce!CsvException([10.0, 20, 21, 30, 31, 40].canFind(code),
+    enforce!CsvException(terminalOptimizationCode(code),
                          path ~ ": optimizer CSV ends without a recognized termination code");
     auto jacobian = csv.settings.get("jacobian", "");
     enforce!CsvException(["0", "1", "false", "true"].canFind(jacobian), path ~ ": invalid jacobian");

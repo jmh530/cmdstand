@@ -6,15 +6,36 @@ import std.uuid : randomUUID;
 
 package(cmdstan) string fullPath(string path)
 {
-    auto absolute = absolutePath(path);
-    version (Posix)
+    version (Windows)
     {
+        import core.sys.windows.windows : DWORD, GetFullPathNameW;
+        import std.algorithm : startsWith;
+        import std.utf : toUTF16z, toUTF8;
+        import std.windows.syserror : wenforce;
+
+        if (path.startsWith(`\\?\`) || path.startsWith(`\\.\`)) return path;
+        auto name = path.toUTF16z;
+        wchar[] buffer;
+        for (;;)
+        {
+            auto length = GetFullPathNameW(name, cast(DWORD) buffer.length, buffer.ptr, null);
+            wenforce(length, "Resolving path " ~ path);
+            if (length < buffer.length) return toUTF8(buffer[0 .. length]);
+            buffer.length = length;
+        }
+    }
+    else
+    {
+        import std.algorithm : endsWith, startsWith;
         import std.path : pathSplitter;
+        auto absolute = absolutePath(path);
+        if (absolute.endsWith("/") || absolute.endsWith("/.") || absolute.startsWith("//"))
+            return absolute;
         // The kernel follows each directory symlink before resolving a subsequent "..".
         foreach (component; absolute.pathSplitter)
             if (component == "..") return absolute;
+        return buildNormalizedPath(absolute);
     }
-    return buildNormalizedPath(absolute);
 }
 
 // Resolve an existing directory through filesystem links, including Windows junctions.
