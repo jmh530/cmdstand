@@ -75,3 +75,11 @@ Optimization and sampling share numeric conversion and dense variable indexing. 
 The Bernoulli CSV fixture is chain 1 from the CmdStan 2.39.0 integration run using the release's Bernoulli model and data, seed 12345, zero initialization, 100 warmup iterations, 31 sampling iterations, thinning by two and 17 significant digits. The two file paths and trailing whitespace were normalized. The cross-interface test compares every saved sampling column with CmdStanPy.
 
 `tests/fixtures/bernoulli-summary-2.40.0.csv` is the output of CmdStan 2.40.0 on Linux from `stansummary --sig_figs=17 --csv_filename=tests/fixtures/bernoulli-summary-2.40.0.csv tests/fixtures/bernoulli-2.39.0.csv`.
+
+## Reusing fitted parameter files
+
+Standalone generated quantities launches one process per fitted CSV in the caller's order. The single-input writer produces correctly labeled columns on both supported versions. CmdStan 2.39.0's multi-input writer prepends unlabeled parameter columns, and its single-input RNG uses stream 1. CmdStan 2.40.0 honors the requested ID. CmdStanD increments the ID and any explicit 32-bit seed for each subsequent file, wrapping the seed at its unsigned limit. Each invocation has its own timeout and start callback.
+
+CmdStan reads every numeric row supplied to standalone generated quantities. To avoid generating predictions from saved warmup or intermediate optimizer estimates, CmdStanD streams the selected rows into a private fitted file and preserves their original numeric text. A sampling file supplies its retained rows after warmup, and an optimization file supplies its final estimate. CmdStan checks the parameter names and order against the prediction model before generating each group. [Upstream fitted CSV reader](https://github.com/stan-dev/cmdstan/blob/v2.40.0/src/cmdstan/command_helper.hpp)
+
+Callers own imported and explicitly retained files. Keep them accessible and unchanged for subsequent runs. Set `GeneratedQuantitiesOptions.run.outputDir` to preserve generated CSVs, staged input files and process logs. A successful transient prediction releases these files after decoding its numeric tables. Each table contains only generated quantities. A live prediction checks the output row count against its fitted input. When importing generated output alone, a file cut short between two complete rows can still parse successfully.

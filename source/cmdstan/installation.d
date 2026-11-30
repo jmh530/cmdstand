@@ -392,7 +392,7 @@ private FileIdentity fileIdentity(File file)
     }
 }
 
-private string[] chainCsvInputs(E)(const(string)[] paths)
+package(cmdstan) string[] chainCsvInputs(E)(const(string)[] paths, bool checkWarmup = true)
 {
     string[] inputs;
     bool[FileIdentity] seen;
@@ -406,8 +406,8 @@ private string[] chainCsvInputs(E)(const(string)[] paths)
             enforce!E(id !in seen, "Repeated chain CSV: " ~ path);
             seen[id] = true;
         }
-        checkWarmupBoundary!E(file);
-        inputs ~= absolutePath(path);
+        if (checkWarmup) checkWarmupBoundary!E(file);
+        inputs ~= fullPath(path);
     }
     return inputs;
 }

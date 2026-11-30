@@ -10,3 +10,4 @@ public import cmdstan.inference;
 public import cmdstan.optimization;
 public import cmdstan.posterior;
 public import cmdstan.sampling;
+public import cmdstan.generated_quantities;
