@@ -109,7 +109,8 @@ private GeneratedQuantitiesRun executeGenerated(T)(string executable, auto ref c
         executable = Compiled Stan model with generated quantities.
         data = Borrowed JSON file for the prediction data.
         files = Ordered, distinct fitted CSV paths. Sampling files supply retained
-            draws, optimizer files supply their final estimate, and plain numeric
+            draws, optimizer files supply their final estimate, variational files
+            supply approximate draws following the location row, and plain numeric
             CSVs supply all rows.
         outputDir = Parent directory for the caller-owned run, including staged fitted rows.
         options = Execution settings and first RNG stream ID. outputDir overrides run.outputDir.
