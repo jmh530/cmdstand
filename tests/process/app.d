@@ -106,19 +106,33 @@ version (Posix) private void checkRetainedOptimizer(string root)
     assert(exists(buildPath(parent, baseName(retained.directory), "stdout.log")));
     assert(exists(buildPath(actual, "saved")) && !exists(buildPath(root, "saved")));
 
-    import core.sys.posix.sys.wait;
-    static if (is(typeof(&waitid)))
-    {
-        options.run.timeout = 1.msecs;
-        options.run.onStart = (const MethodRun run) {
-            // Observe our sole child's exit without reaping it. The runner's
-            // first poll will take place after the deadline on every host.
-            siginfo_t info;
-            enforce(waitid(idtype_t.P_ALL, 0, &info, WEXITED | WNOWAIT) == 0);
-            Thread.sleep(2.msecs);
-        };
-        runOptimize(thisExePath(), data, root, options);
-    }
+    options.run.timeout = 1.msecs;
+    options.run.onStart = (const MethodRun run) {
+        import std.process : execute;
+        import std.string : lineSplitter, strip;
+        // Observe this child's exit without reaping it, then let the runner poll.
+        auto ready = buildPath(run.directory, "child.pid");
+        auto deadline = MonoTime.currTime + 10.seconds;
+        string observed;
+        while (MonoTime.currTime < deadline)
+        {
+            if (exists(ready))
+            {
+                auto state = execute(["ps", "-p", readText(ready), "-o", "stat="]);
+                enforce(state.status == 0, "Checking optimizer process state: " ~ state.output);
+                observed = state.output.strip;
+                foreach (line; observed.lineSplitter)
+                    if (line.strip.startsWith("Z"))
+                    {
+                        Thread.sleep(2.msecs);
+                        return;
+                    }
+            }
+            Thread.sleep(5.msecs);
+        }
+        throw new Exception("Timed out waiting for the optimizer fixture to exit (state: " ~ observed ~ ")");
+    };
+    runOptimize(thisExePath(), data, root, options);
 }
 
 int main(string[] args)
@@ -134,12 +148,12 @@ int main(string[] args)
     if (args.length > 1 && args[1] == "sample") return fakeChild(args);
     if (args.length > 1 && args[1] == "optimize")
     {
-        if (args.length > 2 && args[2] == "algorithm=newton") return 0;
         import std.process : thisProcessID;
         stderr.writeln("optimizer started");
         stderr.flush();
         write("pid.tmp", thisProcessID.to!string);
         rename("pid.tmp", "child.pid");
+        if (args.length > 2 && args[2] == "algorithm=newton") return 0;
         Thread.sleep(30.seconds);
         write("child-finished", "");
         return 0;
