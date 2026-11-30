@@ -58,6 +58,12 @@ Before launching the tool on multiple chains, CmdStanD checks the identity of ea
 
 `CmdStan.diagnose` uses the same chain file checks and returns the installed tool's text report. CmdStan 2.39.0 and 2.40.0 exit successfully even when they report divergences or poor mixing. A nonzero exit raises `DiagnoseException` with the captured output. Both versions can also skip an unreadable file and exit successfully when another file opens. The wrapper treats that upstream message as a failure so the report covers every requested chain.
 
+## Optimization
+
+`runOptimize` retains the command, CSV and logs for callers working with an existing executable and JSON file. `model.optimize` also accepts native D data and reads the result into memory before cleaning up a successful transient run. Failed runs retain their files for inspection. The result owns the decoded iteration history and its final constrained estimate independently of those files.
+
+Optimization and sampling share numeric conversion and dense variable indexing. Optimizer rows have their own table because they represent successive estimates of a mode. The final `converged__` code distinguishes a convergence criterion from the iteration limit. The Jacobian setting changes the objective and is recorded on the imported result.
+
 ## Upstream evidence
 
 - [CmdStan 2.40.0 build rules](https://github.com/stan-dev/cmdstan/blob/v2.40.0/make/program) and [upstream multi-chain tests](https://github.com/stan-dev/cmdstan/blob/v2.40.0/src/test/interface/multi_chain_test.cpp) define the actual process contract. Inspected 2.39.0, 2.40.0 and development revision 11c2e3d1.

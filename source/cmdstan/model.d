@@ -13,6 +13,11 @@ final class CompiledModel
 {
     private string directory;
     private bool closed;
+    package(cmdstan) string executableForRun() const
+    {
+        enforce(!closed, "Compiled model is closed");
+        return executable;
+    }
     /// For reopened executables, the source, installation and version are unknown (empty).
     immutable string executable, sourcePath, installationPath, cmdstanVersion;
     /// Absolute path to the compiler and Make log until close. Empty for reopened executables.
@@ -169,8 +174,7 @@ final class CompiledModel
     +/
     SampleFit sample(T)(auto ref const T data, SampleOptions options = SampleOptions.init)
     {
-        enforce(!closed, "Compiled model is closed");
-        return sampleData(executable, data, options, null);
+        return sampleData(executableForRun, data, options, null);
     }
 
     /++ Params:
@@ -188,8 +192,7 @@ final class CompiledModel
     SampleFit sample(T, I)(auto ref const T data, SampleOptions options, auto ref const I initial)
         if (is(I == struct) || isAssociativeArray!I || (isArray!I && !isSomeString!I))
     {
-        enforce(!closed, "Compiled model is closed");
-        return sampleData(executable, data, options, initial);
+        return sampleData(executableForRun, data, options, initial);
     }
 
     /++ Returns: Closes the handle and releases any private build directory.

@@ -12,26 +12,29 @@ On Windows x86-64 with LDC 1.43.0 and DUB's release build, the existing benchmar
 
 Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 MiB/s and a 10.63 MiB peak working set. Values are medians of three measured runs after a warmup. Model compilation was also active on the host. Use these as observational baselines, and repeat under matched load before drawing performance conclusions.
 
+## Delivered since the baseline
+
+- PR #19 added upstream syntax checking and model metadata inspection.
+- PR #20 added HMC tuning, fixed-parameter sampling, chain-specific progress and timeouts.
+- PR #21 added phase-aware fit-level variable views, explicit chain combination, per-chain metadata and timing, and structured HMC diagnostics over retained draws.
+- Optimization supports Newton, BFGS and L-BFGS, opt-in iteration history, final estimates, Jacobian settings and reopening retained CSVs. The integration suite checks the Bernoulli mode and compares saved optimizer output with CmdStanPy.
+
 ## Remaining release work
 
 Each item calls for independent review and tests against the relevant CmdStan versions before it is marked complete.
 
 | Workstream | Deliverable and verification |
 | --- | --- |
-| Sampler controls and progress | Extend existing chains, thinning, warmup, initialization, thread and cancellation options with explicit IDs, init radius, NUTS/static/fixed-parameter algorithms, adaptation, metrics and output controls. Test fixed-parameter warmup behavior, invalid combinations, timeout and chain-specific progress with file-backed logging. |
-| Fit access | Preserve per-chain storage. Expose variable discovery, phase-aware per-chain views from a fit, explicit chain combination, sampler metadata and timing. Compare asymmetric arrays of matrices with an independent reader. Test complex labels, absent/zero-column variables, empty phases and inconsistent imports. |
-| Diagnostics | Keep the structured upstream summary table and text diagnostic report. Add native per-chain and overall HMC diagnostics for divergences, depth, acceptance, step size, leapfrogs and energy. Test E-BFMI per chain on retained draws, constant energy and inapplicable methods. |
-| Optimization | Start shared method infrastructure with file-oriented optimization. Support Newton, BFGS and L-BFGS, final estimates, optional iteration history and Jacobian settings. Compare the optimized mode on a model with a known optimum. |
 | Generated quantities | Accept compatible fit CSVs in explicit order, from a retained run or a previous session. Explain how to retain inputs. Test predictions from external files and give a useful error for a transient fit with unavailable CSVs. |
 | Approximate inference | Implement ADVI (mean-field/full-rank), single- and multi-path Pathfinder, then standalone Laplace. Distinguish the ADVI estimate from draws and Pathfinder paths from chains. Verify Laplace consumes the final mode when optimization saved iterations. Validate method-specific metadata, counts, options and output against actual CmdStan. |
-| Model and installation tools | Expose upstream syntax checking and model information. Add an opt-in installer for supported official release archives. Cover integrity, incomplete installations, concurrent installation, platform prerequisites and existing-installation discovery. Keep caching best effort. |
+| Installation tools | Add an opt-in installer for supported official release archives. Cover integrity, incomplete installations, concurrent installation, platform prerequisites and existing-installation discovery. Keep caching best effort. |
 | Optional Mir | Stream numerical inputs by logical index, including transposed and strided slices. Test read-only output views across ranks and lifetimes and supply a runnable input/output example. Test the core dependency graph independently. |
 | Reliability and usability | Audit cleanup, child management, parsing, numerical semantics and public Ddoc across methods. Add linear, logistic and hierarchical examples, a practical inference guide and a focused clean-checkout review. Compare performance with the baseline before changing storage or parsers. |
 | Release | Test core and optional adapter as dependencies in clean DUB projects. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |
 
 ## Dependencies and open decisions
 
-Sampler and fit improvements can proceed independently. Method-specific CSV readers should reuse validated numerical primitives as each format is implemented. Generated quantities depends on retained input artifacts; Laplace depends on a usable optimum and compatible Jacobian convention. Sharing a process runner does not require sharing statistical result types.
+Method-specific CSV readers should reuse validated numerical primitives as each format is implemented. Generated quantities depends on retained input artifacts. Laplace depends on a usable optimum and compatible Jacobian convention. Each method keeps its own statistical result type.
 
 Recheck the DUB package name immediately before registration. The registry had no entry for `cmdstand` on 2026-11-29. The maintainer should confirm the proposed name with the Stan Governing Body or select an alternative before publication. [Stan naming guidance](https://discourse.mc-stan.org/t/using-the-name-stan-for-packages-derived-from-stan-cmdstan-cmdstanpy/40964)
 
