@@ -542,6 +542,56 @@ private string checkOptimization(T)(CompiledModel model, const T data, JsonFile 
     return savedMode;
 }
 
+private string[] checkVariational(T)(CompiledModel model, const T data, string root, string comparison)
+{
+    import std.array : join;
+    string[] paths;
+    foreach (algorithm; [VariationalAlgorithm.meanfield, VariationalAlgorithm.fullrank])
+    {
+        VariationalOptions o;
+        o.algorithm = algorithm;
+        o.adapt = true;
+        o.run.seed = 12345u;
+        o.run.initRadius = 0.0;
+        o.iterations = 50;
+        o.evalElbo = 10;
+        o.outputSamples = 7;
+        o.run.outputDir = buildPath(comparison.length ? comparison : root, algorithm.to!string);
+        auto fit = model.variational(data, o);
+        assert(fit.algorithm == algorithm && fit.estimate.rowCount == 1 && fit.draws.rowCount == 7);
+        assert(fit.termination != VariationalTermination.unknown);
+        paths ~= fit.artifacts.csv;
+        auto reopened = readVariational(fit.artifacts.csv);
+        assert(reopened.termination == VariationalTermination.unknown && reopened.algorithm == algorithm);
+        assert(readVariational(fit.artifacts.csv, fit.artifacts.stdoutLog).termination == fit.termination);
+        auto names = fit.draws.columnNames;
+        assert(reopened.draws.columnNames == names && reopened.estimate.columnNames == names);
+        foreach (name; names)
+        {
+            assert(reopened.estimate.column(name) == fit.estimate.column(name));
+            assert(reopened.draws.column(name) == fit.draws.column(name));
+        }
+        if (comparison.length)
+        {
+            auto decoded = File(buildPath(o.run.outputDir, "parsed.csv"), "wb");
+            decoded.writeln(names.join(","));
+            foreach (table; [fit.estimate, fit.draws])
+            {
+                foreach (row; 0 .. table.rowCount)
+                {
+                    foreach (i, name; names)
+                    {
+                        if (i) decoded.write(",");
+                        decoded.writef("%.17g", table.column(name)[row]);
+                    }
+                    decoded.writeln();
+                }
+            }
+        }
+    }
+    return paths;
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -597,7 +647,9 @@ void main(string[] args)
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
-    auto modeCsv = checkOptimization(model, data, input, root, args.length == 3 ? absolutePath(args[2]) : null);
+    auto comparison = args.length == 3 ? absolutePath(args[2]) : null;
+    auto modeCsv = checkOptimization(model, data, input, root, comparison);
+    auto adviCsv = checkVariational(model, data, root, comparison);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
     checkSamplerControls(model, input, root);
@@ -738,7 +790,7 @@ void main(string[] args)
     auto files = runSample(model.executable, input, root, o);
     checkSummary(stan, [files.chains[0].csv, files.chains[1].csv], root);
     auto reopened = readSampleFit(files.chains[1].csv, files.chains[0].csv);
-    checkGeneratedQuantities(stan, fit, transient, modeCsv, root, args.length == 3 ? o.outputDir : null);
+    checkGeneratedQuantities(stan, fit, transient, modeCsv, adviCsv, root, args.length == 3 ? o.outputDir : null);
     assert(reopened.chainCount == 2 && reopened.seed == o.seed);
     assert(fit.chainCount == 2 && fit.seed == o.seed);
     foreach (i; 0 .. fit.chainCount)
@@ -799,7 +851,7 @@ void main(string[] args)
 }
 
 private void checkGeneratedQuantities(CmdStan stan, SampleFit fit, SampleFit transient,
-                                      string modeCsv, string root, string referenceParent)
+                                      string modeCsv, string[] adviCsv, string root, string referenceParent)
 {
     import std.exception : collectException;
     import std.math : abs;
@@ -844,4 +896,19 @@ private void checkGeneratedQuantities(CmdStan stan, SampleFit fit, SampleFit tra
     assert(abs(modeGroup.column("expected_successes")[0] - 20 * readOptimization(modeCsv).estimate("theta")) < 1e-12);
     if (referenceParent.length)
         copy(fromMode.csvFiles[0], buildPath(referenceParent, "mode-prediction.csv"));
+    // ADVI has a separate location before the draws. Predict once for each draw.
+    auto fromAdvi = runGenerateQuantities(model.executable, input, adviCsv, root, options);
+    assert(fromAdvi.drawCounts == [7, 7]);
+    auto reopened = readGeneratedQuantities(fromAdvi.csvFiles);
+    foreach (i, path; adviCsv)
+    {
+        auto fitAdvi = readVariational(path);
+        auto theta = fitAdvi.draws.column("theta");
+        auto expected = reopened.groups[i].column("expected_successes");
+        assert(expected.length == theta.length);
+        foreach (j, value; expected)
+            assert(abs(value - 20 * theta[j]) < 1e-12);
+        if (referenceParent.length)
+            copy(fromAdvi.csvFiles[i], buildPath(referenceParent, fitAdvi.algorithm.to!string, "prediction.csv"));
+    }
 }

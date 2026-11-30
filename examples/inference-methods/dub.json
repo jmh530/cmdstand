@@ -1,0 +1,7 @@
+{
+    "name": "inference-methods-demo",
+    "dependencies": {"cmdstand": {"path": "../.."}},
+    "targetType": "executable",
+    "sourceFiles": ["app.d"],
+    "mainSourceFile": "app.d"
+}

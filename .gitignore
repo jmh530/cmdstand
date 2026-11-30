@@ -18,3 +18,4 @@ __test__*
 /cmdstand
 /benchmarks/bench-csv
 /examples/predict/predict-demo
+/examples/inference-methods/inference-methods-demo

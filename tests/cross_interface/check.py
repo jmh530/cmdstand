@@ -74,3 +74,20 @@ with (parent / "mode-prediction.csv").open(newline="") as stream:
     row, = csv.DictReader(line for line in stream if line.strip() and not line.startswith("#"))
 np.testing.assert_allclose(float(row["expected_successes"]), 20 * mode.optimized_params_dict["theta"],
                            rtol=1e-14, atol=1e-14)
+
+for algorithm in ("meanfield", "fullrank"):
+    directory = parent / algorithm
+    path, = directory.glob("run-*/output.csv")
+    advi = cmdstanpy.from_csv(str(path), method="variational")
+    with (directory / "parsed.csv").open(newline="") as stream:
+        rows = csv.reader(stream)
+        assert list(advi.column_names) == next(rows)
+        parsed = np.array([[float(x) for x in row] for row in rows])
+    np.testing.assert_array_equal(parsed[0], advi.variational_params_np)
+    np.testing.assert_array_equal(parsed[1:], advi.variational_sample)
+
+    with (directory / "prediction.csv").open(newline="") as stream:
+        generated = list(csv.DictReader(line for line in stream if line.strip() and not line.startswith("#")))
+    theta = advi.variational_sample[:, advi.column_names.index("theta")]
+    np.testing.assert_allclose([float(row["expected_successes"]) for row in generated],
+                               20 * theta, rtol=1e-14, atol=1e-14)
