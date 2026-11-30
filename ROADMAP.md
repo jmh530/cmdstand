@@ -17,7 +17,8 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - PR #19 added upstream syntax checking and model metadata inspection.
 - PR #20 added HMC tuning, fixed-parameter sampling, chain-specific progress and timeouts.
 - PR #21 added phase-aware fit-level variable views, explicit chain combination, per-chain metadata and timing, and structured HMC diagnostics over retained draws.
-- Optimization supports Newton, BFGS and L-BFGS, opt-in iteration history, final estimates, Jacobian settings and reopening retained CSVs. The integration suite checks the Bernoulli mode and compares saved optimizer output with CmdStanPy.
+- PR #22 added Newton, BFGS and L-BFGS optimization, opt-in iteration history, final estimates, Jacobian settings and reopening retained CSVs. The integration suite checks the Bernoulli mode and compares saved optimizer output with CmdStanPy.
+- Standalone generated quantities supports retained and imported sampling chains and saved optimizer estimates. The prediction example uses the included Bernoulli fixture.
 
 ## Remaining release work
 
@@ -25,7 +26,6 @@ Each item calls for independent review and tests against the relevant CmdStan ve
 
 | Workstream | Deliverable and verification |
 | --- | --- |
-| Generated quantities | Accept compatible fit CSVs in explicit order, from a retained run or a previous session. Explain how to retain inputs. Test predictions from external files and give a useful error for a transient fit with unavailable CSVs. |
 | Approximate inference | Implement ADVI (mean-field/full-rank), single- and multi-path Pathfinder, then standalone Laplace. Distinguish the ADVI estimate from draws and Pathfinder paths from chains. Verify Laplace consumes the final mode when optimization saved iterations. Validate method-specific metadata, counts, options and output against actual CmdStan. |
 | Installation tools | Add an opt-in installer for supported official release archives. Cover integrity, incomplete installations, concurrent installation, platform prerequisites and existing-installation discovery. Keep caching best effort. |
 | Optional Mir | Stream numerical inputs by logical index, including transposed and strided slices. Test read-only output views across ranks and lifetimes and supply a runnable input/output example. Test the core dependency graph independently. |

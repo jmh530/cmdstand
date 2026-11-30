@@ -478,11 +478,12 @@ private void checkSamplerControls(CompiledModel model, JsonFile data, string roo
     }
 }
 
-private void checkOptimization(T)(CompiledModel model, const T data, JsonFile input,
+private string checkOptimization(T)(CompiledModel model, const T data, JsonFile input,
                                   string root, string comparison)
 {
     import std.array : join;
     import std.math : isClose;
+    string savedMode;
     foreach (algorithm; [Optimizer.lbfgs, Optimizer.bfgs, Optimizer.newton])
     {
         OptimizeOptions o;
@@ -498,10 +499,11 @@ private void checkOptimization(T)(CompiledModel model, const T data, JsonFile in
         else o.run.initRadius = 0.0;
         o.run.seed = 12345u;
         o.saveIterations = true;
-        if (comparison.length) o.run.outputDir = root;
+        if (comparison.length || algorithm == Optimizer.lbfgs) o.run.outputDir = root;
         auto result = model.optimize(data, o);
         assert(result.algorithm == algorithm && !result.jacobian);
         assert(result.iterations.rowCount > 1);
+        if (algorithm == Optimizer.lbfgs) savedMode = result.artifacts.csv;
         assert(result.converged && isClose(result.estimate("theta"), 0.2, 1e-4, 1e-5),
                algorithm.to!string ~ " final theta: " ~ result.estimate("theta").to!string);
         if (comparison.length)
@@ -537,6 +539,7 @@ private void checkOptimization(T)(CompiledModel model, const T data, JsonFile in
     auto result = readOptimization(files.csv);
     assert(result.jacobian && result.iterations.rowCount == 1);
     assert(isClose(result.estimate("theta"), 0.25, 1e-4, 1e-5));
+    return savedMode;
 }
 
 void main(string[] args)
@@ -594,7 +597,7 @@ void main(string[] args)
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
     auto input = JsonFile(buildPath(root, "survey data.json"));
     writeStanJson(input.path, data);
-    checkOptimization(model, data, input, root, args.length == 3 ? absolutePath(args[2]) : null);
+    auto modeCsv = checkOptimization(model, data, input, root, args.length == 3 ? absolutePath(args[2]) : null);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
     checkSamplerControls(model, input, root);
@@ -735,6 +738,7 @@ void main(string[] args)
     auto files = runSample(model.executable, input, root, o);
     checkSummary(stan, [files.chains[0].csv, files.chains[1].csv], root);
     auto reopened = readSampleFit(files.chains[1].csv, files.chains[0].csv);
+    checkGeneratedQuantities(stan, fit, transient, modeCsv, root, args.length == 3 ? o.outputDir : null);
     assert(reopened.chainCount == 2 && reopened.seed == o.seed);
     assert(fit.chainCount == 2 && fit.seed == o.seed);
     foreach (i; 0 .. fit.chainCount)
@@ -792,4 +796,52 @@ void main(string[] args)
     restored.close();
     assert(exists(saved));
     writeln("Validated CmdStan ", stan.versionString, " in ", fit.artifacts.directory);
+}
+
+private void checkGeneratedQuantities(CmdStan stan, SampleFit fit, SampleFit transient,
+                                      string modeCsv, string root, string referenceParent)
+{
+    import std.exception : collectException;
+    import std.math : abs;
+    struct Prediction { int trials; }
+    auto source = buildPath(dirName(__FILE_FULL_PATH__), "..", "..", "examples", "predict", "predict.stan");
+    auto model = stan.compile(source);
+    scope (exit) model.close();
+    GeneratedQuantitiesOptions options;
+    options.firstId = 7;
+    options.run.seed = uint.max;
+    auto unavailable = collectException!InferenceException(model.generateQuantities(Prediction(20), transient, options));
+    assert(unavailable !is null && unavailable.msg.canFind("SampleOptions.outputDir"));
+    assert(fit.csvPaths.length == 2);
+    auto reversed = readSampleFit(fit.csvPaths[1], fit.csvPaths[0]);
+    options.run.outputDir = buildPath(referenceParent.length ? referenceParent : root, "predictions, retained");
+    auto prediction = model.generateQuantities(Prediction(20), reversed, options);
+    auto imported = readGeneratedQuantities(prediction.artifacts.csvFiles);
+    options.run.outputDir = null;
+    auto repeat = model.generateQuantities(Prediction(20), reversed.csvPaths, options);
+    assert(!repeat.artifacts.directory.length && prediction.groups.length == 2);
+    foreach (i, group; prediction.groups)
+    {
+        if (referenceParent.length)
+            copy(prediction.artifacts.csvFiles[i], buildPath(referenceParent, "prediction-" ~ i.to!string ~ ".csv"));
+        auto theta = reversed.chain(i).column("theta");
+        auto argv = prediction.artifacts.processes[i].argv;
+        assert(argv.canFind("id=" ~ (7 + i).to!string));
+        assert(argv.canFind(i == 0 ? "seed=4294967295" : "seed=0"));
+        assert(group.columnNames == ["expected_successes", "successes"] && group.rowCount == theta.length);
+        foreach (j, expected; group.column("expected_successes"))
+            assert(abs(expected - 20 * theta[j]) < 1e-12);
+        assert(repeat.groups[i].column("successes") == group.column("successes"));
+        assert(imported.groups[i].column("successes") == group.column("successes"));
+    }
+    // Reuse an optimizer CSV with several saved iterations. Only the final mode is an input.
+    auto input = JsonFile(buildPath(root, "prediction data.json"));
+    writeStanJson(input.path, Prediction(20));
+    auto fromMode = runGenerateQuantities(model.executable, input, [modeCsv], root, options);
+    assert(fromMode.drawCounts == [1]);
+    auto modeGroup = readGeneratedQuantities(fromMode.csvFiles).groups[0];
+    assert(modeGroup.rowCount == 1);
+    assert(abs(modeGroup.column("expected_successes")[0] - 20 * readOptimization(modeCsv).estimate("theta")) < 1e-12);
+    if (referenceParent.length)
+        copy(fromMode.csvFiles[0], buildPath(referenceParent, "mode-prediction.csv"));
 }

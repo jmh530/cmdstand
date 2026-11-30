@@ -59,3 +59,18 @@ assert matrices.shape == (2, 2, 3, 4)
 for group, row, column in np.ndindex(2, 3, 4):
     expected = 100 * (group + 1) + 10 * (row + 1) + column + 1
     np.testing.assert_array_equal(matrices[:, group, row, column], [expected, expected])
+
+# The prediction run supplied the fitted chains in reverse order, with saved warmup.
+for i, source in enumerate(reversed(paths)):
+    posterior = cmdstanpy.from_csv(str(source)).stan_variable("theta")
+    with (parent / f"prediction-{i}.csv").open(newline="") as stream:
+        generated = list(csv.DictReader(line for line in stream if line.strip() and not line.startswith("#")))
+    np.testing.assert_allclose([float(row["expected_successes"]) for row in generated],
+                               20 * posterior, rtol=1e-14, atol=1e-14)
+    assert all(0 <= int(row["successes"]) <= 20 for row in generated)
+
+mode = cmdstanpy.from_csv(str(parent / "optimize-lbfgs-raw.csv"), method="optimize")
+with (parent / "mode-prediction.csv").open(newline="") as stream:
+    row, = csv.DictReader(line for line in stream if line.strip() and not line.startswith("#"))
+np.testing.assert_allclose(float(row["expected_successes"]), 20 * mode.optimized_params_dict["theta"],
+                           rtol=1e-14, atol=1e-14)

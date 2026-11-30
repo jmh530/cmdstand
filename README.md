@@ -284,6 +284,28 @@ auto history = mode.iterations.column("theta");
 
 Check `mode.converged` before using the estimate. CmdStan returns a final row even when the optimizer reaches its iteration limit (termination code 40). Set `opt.run.outputDir` to keep the CSV and logs. Alternatively, `runOptimize` operates on a compiled executable and JSON file, and `readOptimization` imports an existing optimize-method CSV.
 
+## Posterior predictions
+
+A saved sampling fit can supply parameter draws to a new generated quantities block. Set `SampleOptions.outputDir` before sampling to keep the fitted CSVs. To use files from a previous session, pass an ordered list of CSV paths or call `readSampleFit` on them. A transient fit keeps the numerical draws in memory and releases its files.
+
+```d
+struct Prediction { int trials; }
+auto predict = stan.compile("examples/predict/predict.stan");
+scope (exit) predict.close();
+GeneratedQuantitiesOptions options;
+options.run.seed = 1234;
+auto predictions = predict.generateQuantities(Prediction(20), fit, options);
+auto successes = predictions.groups[0].column("successes");
+```
+
+The prediction model must accept the original parameters in the same declaration order. Its data and generated quantities may change. Each output group corresponds to one supplied file, in order. A sampling CSV contributes its draws after warmup. An optimization CSV contributes only its final estimate, including when it contains iteration history. Check `mode.converged` before using that estimate.
+
+Set `options.run.outputDir` to retain prediction files for use with `readGeneratedQuantities`. Otherwise the returned tables own the decoded values and the successful run's temporary files are removed. To try the example with an existing CmdStan installation, run this command from the repository root with the included Bernoulli fixture.
+
+```sh
+dub run --root=examples/predict -- examples/predict/predict.stan tests/fixtures/bernoulli-2.39.0.csv
+```
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.
