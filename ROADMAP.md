@@ -19,7 +19,8 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - PR #21 added phase-aware fit-level variable views, explicit chain combination, per-chain metadata and timing, and structured HMC diagnostics over retained draws.
 - PR #22 added Newton, BFGS and L-BFGS optimization, opt-in iteration history, final estimates, Jacobian settings and reopening retained CSVs. The integration suite checks the Bernoulli mode and compares saved optimizer output with CmdStanPy.
 - PR #23 added standalone generated quantities for retained and imported sampling chains and saved optimizer estimates. The prediction example uses the included Bernoulli fixture.
-- Mean-field and full-rank ADVI return the transformed variational location and approximate draws separately. Retained draws can supply standalone generated quantities.
+- PR #24 added mean-field and full-rank ADVI. Both algorithms return the transformed variational location and approximate draws separately. Retained draws can supply standalone generated quantities.
+- Pathfinder supports single and multiple paths, optional importance resampling, and reopening primary and individual path CSVs.
 
 ## Remaining release work
 
@@ -27,7 +28,7 @@ Each item calls for independent review and tests against the relevant CmdStan ve
 
 | Workstream | Deliverable and verification |
 | --- | --- |
-| Approximate inference | Implement single- and multi-path Pathfinder, then standalone Laplace. Represent Pathfinder paths separately from MCMC chains. Verify Laplace consumes the final mode when optimization saved iterations. Validate method-specific metadata, counts, options and output against actual CmdStan. |
+| Approximate inference | Implement standalone Laplace. Verify Laplace consumes the final mode when optimization saved iterations. Validate method-specific metadata, counts, options and output against actual CmdStan. |
 | Installation tools | Add an opt-in installer for supported official release archives. Cover integrity, incomplete installations, concurrent installation, platform prerequisites and existing-installation discovery. Keep caching best effort. |
 | Optional Mir | Stream numerical inputs by logical index, including transposed and strided slices. Test read-only output views across ranks and lifetimes and supply a runnable input/output example. Test the core dependency graph independently. |
 | Reliability and usability | Audit cleanup, child management, parsing, numerical semantics and public Ddoc across methods. Add linear, logistic and hierarchical examples, a practical inference guide and a focused clean-checkout review. Compare performance with the baseline before changing storage or parsers. |

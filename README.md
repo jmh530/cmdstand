@@ -326,6 +326,10 @@ Open the saved fit with `readVariational(approximation.artifacts.csv, approximat
 dub run --root=examples/inference-methods -- examples/bernoulli/bernoulli.stan
 ```
 
+## Pathfinder
+
+Use `model.pathfinder(data, options)` for a single L-BFGS path or a multi-path approximation. Read a parameter with `fit.draws.column("theta")` and its originating path with `fit.draws.column("path__")`. The inference example above runs multi-path Pathfinder as well as ADVI. The [Pathfinder guide](docs/pathfinder.md) explains how resampling affects these rows and how to retain and reopen individual path outputs.
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.
