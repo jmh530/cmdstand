@@ -87,3 +87,7 @@ Callers own imported and explicitly retained files. Keep them accessible and unc
 ## Variational inference
 
 Both ADVI algorithms write a row evaluated at the fitted location in unconstrained coordinates, followed by `output_samples` approximate draws. The model transforms the location before writing it. For example, a bounded parameter's value in that row may differ from its mean across the draws. CmdStanD exposes the location as a one-row `estimate` table and the draws as a separate `draws` table. A retained stdout log can supply the termination reason when reopening a fit. [Stan 2.40.0 ADVI implementation](https://github.com/stan-dev/stan/blob/v2.40.0/src/stan/variational/advi.hpp)
+
+## Pathfinder
+
+The primary CSV contains draws from one path, all successful paths pooled together, or an importance-resampled mixture. CmdStanD records which layout was requested and exposes the original `path__` column alongside model variables. A resampled path can appear many times or contribute no rows. Individual path CSVs, when retained, preserve the draws before resampling. See the [Pathfinder guide](pathfinder.md) for import and retention semantics.

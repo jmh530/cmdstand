@@ -687,15 +687,20 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
         if (!line.length) continue;
         if (line[0] == '#')
         {
-            if (!header || advi)
+            if (!header || advi || method == "pathfinder")
             {
                 auto comment = line[1 .. $].strip.idup;
                 if (!header) readSetting(result.settings, comment);
-                if (advi) result.comments ~= comment;
+                if (advi || (header && comment.length)) result.comments ~= comment;
             }
             continue;
         }
-        if (header) { ++count; continue; }
+        if (header)
+        {
+            ++count;
+            if (method == "pathfinder") result.comments.length = 0; // Only the final footer identifies the output.
+            continue;
+        }
         header = true;
         table.labels = line.idup.split(",");
         foreach (i, ref label; table.labels)
