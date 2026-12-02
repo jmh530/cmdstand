@@ -91,3 +91,32 @@ for algorithm in ("meanfield", "fullrank"):
     theta = advi.variational_sample[:, advi.column_names.index("theta")]
     np.testing.assert_allclose([float(row["expected_successes"]) for row in generated],
                                20 * theta, rtol=1e-14, atol=1e-14)
+
+
+def check_pathfinder(directory, name, count):
+    result = cmdstanpy.from_csv(str(directory / f"{name}-raw.csv"), method="pathfinder")
+    with (directory / f"{name}-parsed.csv").open(newline="") as stream:
+        rows = csv.reader(stream)
+        assert next(rows) == list(result.column_names)
+        parsed = np.array([[float(x) for x in row] for row in rows])
+    assert len(parsed) == count
+    np.testing.assert_array_equal(parsed, result.draws())
+    return result
+
+
+for paths in (1, 2):
+    for request_psis in (False, True):
+        directory = parent / f"pathfinder-{paths}-{'psis' if request_psis else 'raw'}"
+        resampled = paths > 1 and request_psis
+        combined = check_pathfinder(directory, "combined", 7 if resampled else 30 * paths)
+        assert combined.is_resampled == resampled
+        if request_psis:
+            for path_id in range(1, paths + 1):
+                saved = check_pathfinder(directory, f"path-{path_id}", 30)
+                np.testing.assert_array_equal(saved.method_variables()["path__"], path_id)
+
+partial_dir = parent / "pathfinder-partial"
+partial = check_pathfinder(partial_dir, "combined", 30)
+assert not partial.is_resampled
+np.testing.assert_array_equal(partial.method_variables()["path__"], 2)
+check_pathfinder(partial_dir, "path-2", 30)

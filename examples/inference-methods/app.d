@@ -23,4 +23,14 @@ void main(string[] args)
                  algorithm, fit.termination, fit.estimate.column("theta")[0],
                  theta.length, theta.sum / theta.length);
     }
+
+    PathfinderOptions paths;
+    paths.numPaths = 4;
+    paths.numDraws = 200;
+    paths.numPsisDraws = 250;
+    paths.run.seed = 431u;
+    auto mixture = model.pathfinder(data, paths);
+    auto theta = mixture.draws.column("theta");
+    writefln("Pathfinder, %s paths, mean of %s resampled draws = %.4f",
+             mixture.numPaths, theta.length, theta.sum / theta.length);
 }

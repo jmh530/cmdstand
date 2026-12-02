@@ -478,10 +478,28 @@ private void checkSamplerControls(CompiledModel model, JsonFile data, string roo
     }
 }
 
+private void writeMethodReference(string directory, string name, string raw, const ref MethodTable draws)
+{
+    import std.array : join;
+    mkdirRecurse(directory);
+    copy(raw, buildPath(directory, name ~ "-raw.csv"));
+    auto file = File(buildPath(directory, name ~ "-parsed.csv"), "wb");
+    auto labels = draws.columnNames;
+    file.writeln(labels.join(","));
+    foreach (row; 0 .. draws.rowCount)
+    {
+        foreach (i, label; labels)
+        {
+            if (i) file.write(",");
+            file.writef("%.17g", draws.column(label)[row]);
+        }
+        file.writeln();
+    }
+}
+
 private string checkOptimization(T)(CompiledModel model, const T data, JsonFile input,
                                   string root, string comparison)
 {
-    import std.array : join;
     import std.math : isClose;
     string savedMode;
     foreach (algorithm; [Optimizer.lbfgs, Optimizer.bfgs, Optimizer.newton])
@@ -507,23 +525,7 @@ private string checkOptimization(T)(CompiledModel model, const T data, JsonFile 
         assert(result.converged && isClose(result.estimate("theta"), 0.2, 1e-4, 1e-5),
                algorithm.to!string ~ " final theta: " ~ result.estimate("theta").to!string);
         if (comparison.length)
-        {
-            mkdirRecurse(comparison);
-            auto prefix = buildPath(comparison, "optimize-" ~ algorithm.to!string);
-            copy(result.artifacts.csv, prefix ~ "-raw.csv");
-            auto file = File(prefix ~ "-parsed.csv", "wb");
-            auto names = result.iterations.columnNames;
-            file.writeln(names.join(","));
-            foreach (row; 0 .. result.iterations.rowCount)
-            {
-                foreach (i, name; names)
-                {
-                    if (i) file.write(",");
-                    file.writef("%.17g", result.iterations.column(name)[row]);
-                }
-                file.writeln();
-            }
-        }
+            writeMethodReference(comparison, "optimize-" ~ algorithm.to!string, result.artifacts.csv, result.iterations);
     }
     OptimizeOptions limited;
     limited.run.initRadius = 0.0;
@@ -592,6 +594,89 @@ private string[] checkVariational(T)(CompiledModel model, const T data, string r
     return paths;
 }
 
+private void checkPathfinder(CompiledModel model, JsonFile data, string root, string comparison)
+{
+    import std.exception : assertThrown;
+    auto good = JsonFile(buildPath(root, "shared path init.json"));
+    writeStanJson(good.path, ["theta": 0.4]);
+    // Passing the shared name directly to CmdStan would select these siblings.
+    foreach (id; [1, 2])
+        writeStanJson(buildPath(root, "shared path init_" ~ id.to!string ~ ".json"), ["theta": 2.0]);
+    PathfinderOptions o;
+    o.run.seed = 142;
+    o.run.initial = good;
+    o.run.outputDir = root;
+    o.numDraws = 30;
+    o.numPsisDraws = 7;
+    o.numElboDraws = 5;
+    foreach (paths; [1, 2])
+    {
+        foreach (requestPsis; [false, true])
+        {
+            o.numPaths = paths;
+            o.psisResample = requestPsis;
+            o.saveSinglePaths = requestPsis;
+            auto fit = model.pathfinder(data, o);
+            auto reopened = readPathfinder(fit.artifacts.csv);
+            const resampled = paths > 1 && requestPsis;
+            assert(fit.numPaths == paths && fit.resampled == resampled && fit.calculateLp);
+            assert(fit.successfulPaths.get == paths);
+            if (!resampled) assert(reopened.successfulPaths.get == paths);
+            else assert(readPathfinder(fit.artifacts.csv, fit.artifacts.stdoutLog).successfulPaths.get == paths);
+            assert(fit.draws.rowCount == (resampled ? 7 : 30 * paths));
+            assert(reopened.resampled == fit.resampled && reopened.savedSinglePaths == o.saveSinglePaths);
+            assert(reopened.draws.columnNames == fit.draws.columnNames);
+            foreach (name; fit.draws.columnNames) assert(reopened.draws.column(name) == fit.draws.column(name));
+            auto directory = buildPath(comparison, "pathfinder-" ~ paths.to!string ~ (requestPsis ? "-psis" : "-raw"));
+            if (comparison.length)
+                writeMethodReference(directory, "combined", fit.artifacts.csv, fit.draws);
+            if (o.saveSinglePaths)
+            {
+                foreach (i; 0 .. paths)
+                {
+                    auto saved = fit.savedPath(i);
+                    auto draws = readPathfinderPath(saved.csv);
+                    assert(draws.rowCount == 30 && exists(saved.diagnostics));
+                    foreach (id; draws.column("path__")) assert(id == saved.id);
+                    if (comparison.length)
+                        writeMethodReference(directory, "path-" ~ saved.id.to!string, saved.csv, draws);
+                }
+            }
+            else assertThrown!InferenceException(fit.savedPath(0));
+        }
+    }
+    // An out-of-range Bernoulli parameter deterministically fails the first path.
+    auto bad = JsonFile(buildPath(root, "invalid, per-path init.json"));
+    writeStanJson(bad.path, ["theta": 2.0]);
+    o.run.initial = JsonFile.init;
+    o.initialPerPath = [bad, good];
+    o.calculateLp = false;
+    auto partial = model.pathfinder(data, o);
+    assert(!partial.resampled && !partial.calculateLp && partial.draws.rowCount == 30);
+    assert(partial.successfulPaths.get == 1 && readPathfinder(partial.artifacts.csv).successfulPaths.get == 1);
+    foreach (id; partial.draws.column("path__")) assert(id == partial.firstId + 1);
+    assertThrown!CsvException(readPathfinderPath(partial.savedPath(0).csv));
+    auto saved = partial.savedPath(1);
+    auto draws = readPathfinderPath(saved.csv);
+    assert(draws.rowCount == 30);
+    if (comparison.length)
+    {
+        auto directory = buildPath(comparison, "pathfinder-partial");
+        writeMethodReference(directory, "combined", partial.artifacts.csv, partial.draws);
+        writeMethodReference(directory, "path-" ~ saved.id.to!string, saved.csv, draws);
+    }
+
+    // Resampling can hide successful paths. Only the complete log identifies
+    // how many paths actually finished when the resampled CSV omits an ID.
+    o.calculateLp = true;
+    o.saveSinglePaths = false;
+    auto mixture = model.pathfinder(data, o);
+    assert(mixture.resampled && mixture.draws.rowCount == 7 && mixture.successfulPaths.get == 1);
+    foreach (id; mixture.draws.column("path__")) assert(id == mixture.firstId + 1);
+    assert(readPathfinder(mixture.artifacts.csv).successfulPaths.isNull);
+    assert(readPathfinder(mixture.artifacts.csv, mixture.artifacts.stdoutLog).successfulPaths.get == 1);
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -650,6 +735,7 @@ void main(string[] args)
     auto comparison = args.length == 3 ? absolutePath(args[2]) : null;
     auto modeCsv = checkOptimization(model, data, input, root, comparison);
     auto adviCsv = checkVariational(model, data, root, comparison);
+    checkPathfinder(model, input, root, comparison);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
     checkSamplerControls(model, input, root);
