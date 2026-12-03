@@ -67,7 +67,7 @@ package(cmdstan) struct SampleLayout
     }
 }
 
-private size_t countSetting(const string[string] settings, string key, string path)
+package(cmdstan) size_t countSetting(const string[string] settings, string key, string path)
 {
     auto value = key in settings;
     enforce!CsvException(value !is null, path ~ ": missing " ~ key);
@@ -75,7 +75,7 @@ private size_t countSetting(const string[string] settings, string key, string pa
     catch (Exception) { throw new CsvException(path ~ ": invalid " ~ key); }
 }
 
-private bool flagSetting(const string[string] settings, string key, string path)
+package(cmdstan) bool flagSetting(const string[string] settings, string key, string path)
 {
     auto value = settings.get(key, "");
     enforce!CsvException(value == "0" || value == "1" || value == "false" || value == "true",
@@ -763,6 +763,26 @@ package(cmdstan) MethodCsv readMethodCsv(string path, string method)
 // onto its retained draws, preserving numeric text at the original precision.
 package(cmdstan) size_t stageFittedCsv(string path, string destination)
 {
+    return projectFittedCsv!false(path, destination);
+}
+
+package(cmdstan) struct StagedOptimizerMode
+{
+    string algorithm;
+    bool jacobian;
+    bool converged;
+}
+
+// CmdStan's Laplace reader requires the method comment and reads only the
+// first numeric row. Keep the final row of a validated optimizer history.
+package(cmdstan) StagedOptimizerMode stageOptimizerMode(string path, string destination)
+{
+    return projectFittedCsv!true(path, destination);
+}
+
+private auto projectFittedCsv(bool forMode)(string path, string destination)
+{
+    static if (forMode) StagedOptimizerMode mode;
     auto input = File(path, "rb");
     auto output = File(destination, "wb");
     auto locale = numericLocale();
@@ -801,6 +821,13 @@ package(cmdstan) size_t stageFittedCsv(string path, string destination)
                 if (label == "converged__") statusIndex = i;
             }
             auto method = settings.get("method", "");
+            static if (forMode)
+            {
+                check(method == "optimize", "expected an optimizer mode");
+                mode.algorithm = settings.get("algorithm", "");
+                mode.jacobian = flagSetting(settings, "jacobian", path);
+                output.writeln("# method = optimize");
+            }
             switch (method)
             {
                 case "sample":
@@ -863,13 +890,15 @@ package(cmdstan) size_t stageFittedCsv(string path, string destination)
     if (finalOnly && row)
     {
         check(terminalOptimizationCode(code), "optimizer output ends at an incomplete or failed iteration");
+        static if (forMode) mode.converged = code != 40;
         output.writeln(finalRow);
         written = 1;
     }
     check(written > 0 && (expectedSamples.isNull || written == expectedSamples.get),
           "unexpected number of fitted draws");
     output.close();
-    return written;
+    static if (forMode) return mode;
+    else return written;
 }
 
 package(cmdstan) bool optimizerAllowsHistory(const string[string] settings, string path)
@@ -908,6 +937,22 @@ unittest
     write(source, optimizer ~ columns ~ "-9,0,1\n-2,31,2\n");
     assert(stageFittedCsv(source, staged) == 1);
     assert(readText(staged) == columns ~ "-2,31,2\n");
+    // Hand-authored history: keep the final decimal text exactly, including the signed zero.
+    enum modeConfig = optimizer ~ "# jacobian = 1 (Default)\n# save_iterations = 1\n";
+    enum finalMode = "-0,31,1.0000000000000002\n";
+    write(source, modeConfig ~ columns ~ "-9,0,1\n" ~ finalMode);
+    auto mode = stageOptimizerMode(source, staged);
+    assert(mode.jacobian && mode.converged);
+    assert(readText(staged) == optimizer ~ columns ~ finalMode);
+    write(source, optimizer ~ "# jacobian = 0\n" ~ columns ~ "-3,40,2\n");
+    mode = stageOptimizerMode(source, staged);
+    assert(!mode.jacobian && !mode.converged);
+    foreach (broken; [optimizer ~ columns ~ finalMode, sample ~ header ~ retained,
+                      modeConfig ~ columns ~ "-9,0,invalid\n" ~ finalMode])
+    {
+        write(source, broken);
+        assertThrown!CsvException(stageOptimizerMode(source, staged));
+    }
     enum advi = "# method = variational\n# algorithm = meanfield\n# output_samples = 2\n";
     enum adviHeader = "lp__,log_p__,log_g__,theta\n";
     enum location = "0,0,0,42\n";
