@@ -19,3 +19,5 @@ __test__*
 /benchmarks/bench-csv
 /examples/predict/predict-demo
 /examples/inference-methods/inference-methods-demo
+/install/cmdstand-install
+/install/cmdstand-install-test-*

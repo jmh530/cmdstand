@@ -25,6 +25,23 @@ else private enum suffix = "";
 class InstallationException : Exception { mixin basicExceptionCtors; }
 class SummaryException : Exception { mixin basicExceptionCtors; }
 class DiagnoseException : Exception { mixin basicExceptionCtors; }
+
+// Discovery and the optional installer must agree on the default location.
+package(cmdstan) string installHome()
+{
+    import std.path : isAbsolute;
+    version (Windows) auto home = environment.get("USERPROFILE", "");
+    else auto home = expandTilde("~");
+    enforce!InstallationException(home.length && isAbsolute(home),
+        "Cannot locate the user's home directory; specify a CmdStan path explicitly");
+    return home;
+}
+
+package(cmdstan) string defaultInstallParent()
+{
+    return buildPath(installHome(), ".cmdstan");
+}
+
 class CompilationException : Exception
 {
     /// Owned staging directory retained after a build attempt.
@@ -75,6 +92,10 @@ struct CmdStan
         auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
         enforce!InstallationException(exists(manifest) && isFile(manifest) && exists(stanc) &&
             isFile(stanc), "Incomplete CmdStan installation: " ~ root);
+        // The installer creates its marker before extracting any upstream tools.
+        // Check it after the tools exist so discovery cannot accept an in-progress build.
+        enforce!InstallationException(!exists(buildPath(root, installMarker)),
+                                      "CmdStan installation has not finished: " ~ root);
         foreach (line; readText(manifest).splitLines)
         {
             auto kv = line.split(":=");
@@ -95,7 +116,7 @@ struct CmdStan
     static CmdStan discover()
     {
         if ("CMDSTAN" in environment) return at(environment["CMDSTAN"]);
-        return findRelease(expandTilde("~/.cmdstan"));
+        return findRelease(defaultInstallParent());
     }
 
     /++ Params:
@@ -149,9 +170,8 @@ struct CmdStan
         try
         {
             foreach (p; [root, directory])
-                foreach (c; p)
-                    enforce!CompilationException(c >= 32 && !" \t#$%&'()*;<>?[]^`{|}!\"".canFind(c),
-                        "GNU Make requires a compatible installation and staging path: " ~ p);
+                enforce!CompilationException(makeCompatiblePath(p),
+                    "GNU Make requires a compatible installation and staging path: " ~ p);
             auto stanc = buildPath(root, "bin", "stanc" ~ suffix);
             auto prepared = prepareSource(stanc, source, directory, log, options);
             string make = options.make.length ? options.make : defaultMake;
@@ -340,8 +360,20 @@ struct CmdStan
     unittest
     {
         import std.exception : assertThrown;
-        auto parent = newDirectory(null, "discovery-");
-        scope (exit) rmdirRecurse(parent);
+        auto home = newDirectory(null, "discovery-");
+        scope (exit) rmdirRecurse(home);
+        version (Windows) enum homeVariable = "USERPROFILE";
+        else enum homeVariable = "HOME";
+        auto priorHome = environment.get(homeVariable, null);
+        bool homeWasSet = homeVariable in environment;
+        scope (exit)
+        {
+            if (homeWasSet) environment[homeVariable] = priorHome;
+            else environment.remove(homeVariable);
+        }
+        environment[homeVariable] = home;
+        auto parent = buildPath(home, ".cmdstan");
+        assert(defaultInstallParent() == parent);
         foreach (v; ["2.9.0", "2.40.0", "2.39.0", "2.99.0-rc1"])
         {
             auto p = buildPath(parent, "cmdstan-" ~ v);
@@ -359,6 +391,16 @@ struct CmdStan
             if (wasSet) environment["CMDSTAN"] = previous;
             else environment.remove("CMDSTAN");
         }
+        environment.remove("CMDSTAN");
+        auto newest = buildPath(parent, "cmdstan-2.40.0");
+        auto marker = buildPath(newest, installMarker);
+        write(marker, "2.40.0");
+        assertThrown!InstallationException(at(newest));
+        assert(discover().versionString == "2.39.0");
+        environment["CMDSTAN"] = newest;
+        assertThrown!InstallationException(discover());
+        remove(marker);
+        assert(discover().versionString == "2.40.0");
         environment["CMDSTAN"] = buildPath(parent, "cmdstan-2.9.0");
         assert(discover().versionString == "2.9.0");
         environment["CMDSTAN"] = buildPath(parent, "missing");
