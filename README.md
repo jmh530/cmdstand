@@ -330,6 +330,10 @@ dub run --root=examples/inference-methods -- examples/bernoulli/bernoulli.stan
 
 Use `model.pathfinder(data, options)` for a single L-BFGS path or a multi-path approximation. Read a parameter with `fit.draws.column("theta")` and its originating path with `fit.draws.column("path__")`. The inference example above runs multi-path Pathfinder as well as ADVI. The [Pathfinder guide](docs/pathfinder.md) explains how resampling affects these rows and how to retain and reopen individual path outputs.
 
+## Standalone Laplace approximation
+
+Set `OptimizeOptions.jacobian = true` before optimizing to find a posterior mode in unconstrained coordinates. Pass the resulting fit to `model.laplace(data, mode, options)`. CmdStanD uses the final estimate, inherits the optimizer's Jacobian setting, and returns draws on the model's constrained scale. The [Laplace guide](docs/laplace.md) covers saved optimizer CSVs, JSON modes and the two log-density columns.
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.

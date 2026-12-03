@@ -677,6 +677,77 @@ private void checkPathfinder(CompiledModel model, JsonFile data, string root, st
     assert(readPathfinder(mixture.artifacts.csv, mixture.artifacts.stdoutLog).successfulPaths.get == 1);
 }
 
+private void checkLaplace(CompiledModel model, JsonFile data, string modeCsv,
+                          string root, string comparison)
+{
+    import std.exception : assertThrown;
+    import std.math : isNaN;
+
+    // checkOptimization saved the full L-BFGS history without a Jacobian adjustment.
+    const mode = readOptimization(modeCsv);
+    assert(mode.converged && !mode.jacobian && mode.iterations.rowCount > 1);
+    assert(mode.iterations.column("theta")[0] != mode.estimate("theta"));
+    // Both entry points must reject the same unrecognized optimizer.
+    auto invalidMode = buildPath(root, "invalid optimizer algorithm.csv");
+    std.file.write(invalidMode, "# method = optimize\n# algorithm = misspelled\n# jacobian = 0\n" ~
+                       "lp__,converged__,theta\n-5,31,0.2\n");
+    assertThrown!CsvException(readOptimization(invalidMode));
+    assertThrown!CsvException(runLaplace(model.executable, data, invalidMode, root));
+    LaplaceOptions options;
+    options.draws = 20;
+    options.run.seed = 765u;
+    auto fromFit = model.laplace(data, mode, options);
+    assert(!fromFit.jacobian && fromFit.calculateLp && fromFit.draws.rowCount == 20);
+    assert(!fromFit.artifacts.directory.length);
+
+    auto files = runLaplace(model.executable, data, modeCsv, root, options);
+    auto reopened = readLaplace(files.csv);
+    assert(!reopened.jacobian && reopened.calculateLp && !reopened.artifacts.directory.length);
+
+    // A constrained JSON mode containing just the final estimate anchors both history paths.
+    options.jacobian = false;
+    auto finalMode = ["theta": mode.estimate("theta")];
+    auto finalOnly = model.laplace(data, finalMode, options);
+    assert(finalOnly.draws.columnNames == reopened.draws.columnNames);
+    assert(finalOnly.draws.columnNames == fromFit.draws.columnNames);
+    foreach (name; finalOnly.draws.columnNames)
+    {
+        auto expected = finalOnly.draws.column(name);
+        assert(reopened.draws.column(name) == expected, name);
+        assert(fromFit.draws.column(name) == expected, name);
+    }
+    if (comparison.length)
+        writeMethodReference(comparison, "laplace", files.csv, reopened.draws);
+
+    auto modePath = buildPath(root, "final mode for Laplace.json");
+    writeStanJson(modePath, finalMode);
+    options.calculateLp = false;
+    options.run.outputDir = root;
+    auto fast = model.laplace(data, JsonFile(modePath), options);
+    assert(!fast.calculateLp && !fast.jacobian && exists(fast.artifacts.csv));
+    foreach (name; ["theta", "log_q__"])
+        assert(fast.draws.column(name) == finalOnly.draws.column(name), name);
+    foreach (value; fast.draws.column("log_p__")) assert(value.isNaN);
+    if (comparison.length)
+        writeMethodReference(comparison, "laplace-no-lp", fast.artifacts.csv, fast.draws);
+
+    options.jacobian = true;
+    assertThrown!InferenceException(model.laplace(data, mode, options));
+
+    OptimizeOptions optimizer;
+    optimizer.jacobian = true;
+    optimizer.run.initRadius = 0;
+    auto adjusted = model.optimize(data, optimizer);
+    assert(adjusted.jacobian && !adjusted.artifacts.directory.length);
+    options.jacobian.nullify();
+    options.calculateLp.nullify();
+    auto adjustedFit = model.laplace(data, adjusted, options);
+    auto adjustedJson = model.laplace(data, ["theta": adjusted.estimate("theta")], options);
+    assert(adjustedFit.jacobian && adjustedJson.jacobian && adjustedFit.calculateLp);
+    foreach (name; adjustedFit.draws.columnNames)
+        assert(adjustedFit.draws.column(name) == adjustedJson.draws.column(name), name);
+}
+
 void main(string[] args)
 {
     enforce(args.length == 2 || args.length == 3,
@@ -736,6 +807,7 @@ void main(string[] args)
     auto modeCsv = checkOptimization(model, data, input, root, comparison);
     auto adviCsv = checkVariational(model, data, root, comparison);
     checkPathfinder(model, input, root, comparison);
+    checkLaplace(model, input, modeCsv, root, comparison);
     checkImportedChainIds(model, input, root);
     checkInitialValues(model, input, root);
     checkSamplerControls(model, input, root);

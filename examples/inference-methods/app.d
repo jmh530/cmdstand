@@ -11,6 +11,18 @@ void main(string[] args)
 
     struct Survey { int N; int[] y; }
     auto data = Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+    OptimizeOptions optimizer;
+    optimizer.jacobian = true;
+    optimizer.run.seed = 431u;
+    auto mode = model.optimize(data, optimizer);
+    LaplaceOptions laplaceOptions;
+    laplaceOptions.draws = 500;
+    laplaceOptions.run.seed = 431u;
+    auto gaussian = model.laplace(data, mode, laplaceOptions);
+    auto laplaceTheta = gaussian.draws.column("theta");
+    writefln("Laplace, theta at mode = %.4f, mean of %s draws = %.4f",
+             mode.estimate("theta"), laplaceTheta.length, laplaceTheta.sum / laplaceTheta.length);
+
     foreach (algorithm; [VariationalAlgorithm.meanfield, VariationalAlgorithm.fullrank])
     {
         VariationalOptions options;
