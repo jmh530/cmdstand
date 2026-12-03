@@ -6,13 +6,19 @@ import cmdstan.inference;
 import cmdstan.json : JsonFile;
 import cmdstan.model : CompiledModel;
 import std.algorithm : canFind;
-import std.conv : to;
+import std.conv : ConvException, to;
 import std.exception : enforce;
 import std.math : isFinite;
 import std.typecons : Nullable;
 
 /// Optimization algorithm. L-BFGS is the default.
 enum Optimizer { lbfgs, bfgs, newton }
+
+package(cmdstan) Optimizer parseOptimizer(string value, string path)
+{
+    try { return value.to!Optimizer; }
+    catch (ConvException) { throw new CsvException(path ~ ": invalid optimizer algorithm: " ~ value); }
+}
 
 /// Model optimization settings. Empty numerical options use the installed CmdStan defaults.
 struct OptimizeOptions
@@ -86,9 +92,7 @@ OptimizationResult readOptimization(string path)
                          path ~ ": optimizer CSV ends without a recognized termination code");
     auto jacobian = csv.settings.get("jacobian", "");
     enforce!CsvException(["0", "1", "false", "true"].canFind(jacobian), path ~ ": invalid jacobian");
-    Optimizer algorithm;
-    try { algorithm = csv.settings.get("algorithm", "").to!Optimizer; }
-    catch (Exception) { throw new CsvException(path ~ ": invalid optimizer"); }
+    auto algorithm = parseOptimizer(csv.settings.get("algorithm", ""), path);
     return OptimizationResult(csv.table, jacobian == "1" || jacobian == "true", algorithm, cast(int)code);
 }
 

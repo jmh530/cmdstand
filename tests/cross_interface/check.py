@@ -6,6 +6,7 @@ from pathlib import Path
 import cmdstanpy
 import numpy as np
 import stanio
+from cmdstanpy.utils import stancsv
 
 parent = Path(sys.argv[1])
 for algorithm in ("lbfgs", "bfgs", "newton"):
@@ -120,3 +121,30 @@ partial = check_pathfinder(partial_dir, "combined", 30)
 assert not partial.is_resampled
 np.testing.assert_array_equal(partial.method_variables()["path__"], 2)
 check_pathfinder(partial_dir, "path-2", 30)
+
+# CmdStanPy's Laplace result uses these readers to assemble its numerical table.
+# Its high-level from_csv additionally tries to reopen the mode as an optimizer
+# fit, including for the JSON mode used by the calculate_lp=false case.
+for name, calculate_lp in (("laplace", True), ("laplace-no-lp", False)):
+    comments, header, lines = stancsv.parse_comments_header_and_draws(parent / f"{name}-raw.csv")
+    config = stancsv.parse_config(comments)
+    assert config["method"] == "laplace" and config["jacobian"] == 0
+    assert config["calculate_lp"] == calculate_lp and config["draws"] == 20
+    with (parent / f"{name}-parsed.csv").open(newline="") as stream:
+        rows = csv.reader(stream)
+        names = next(rows)
+        assert names == header.split(",")
+        parsed = np.array([[float(x) for x in row] for row in rows])
+    np.testing.assert_array_equal(parsed, stancsv.csv_bytes_list_to_numpy(lines))
+    theta = parsed[:, names.index("theta")]
+    mode_theta = mode.optimized_params_dict["theta"]
+    # In logit coordinates, minus the second derivative of the Bernoulli
+    # log likelihood is N * theta * (1 - theta). CmdStan estimates it numerically.
+    displacement = np.log(theta / (1 - theta)) - np.log(mode_theta / (1 - mode_theta))
+    expected_log_q = -0.5 * 10 * mode_theta * (1 - mode_theta) * displacement**2
+    np.testing.assert_allclose(parsed[:, names.index("log_q__")], expected_log_q, rtol=1e-7, atol=1e-12)
+    log_p = parsed[:, names.index("log_p__")]
+    if calculate_lp:
+        np.testing.assert_allclose(log_p, 2 * np.log(theta) + 8 * np.log1p(-theta), rtol=1e-13)
+    else:
+        assert np.isnan(log_p).all()

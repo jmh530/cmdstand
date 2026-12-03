@@ -91,3 +91,7 @@ Both ADVI algorithms write a row evaluated at the fitted location in unconstrain
 ## Pathfinder
 
 The primary CSV contains draws from one path, all successful paths pooled together, or an importance-resampled mixture. CmdStanD records which layout was requested and exposes the original `path__` column alongside model variables. A resampled path can appear many times or contribute no rows. Individual path CSVs, when retained, preserve the draws before resampling. See the [Pathfinder guide](pathfinder.md) for import and retention semantics.
+
+## Standalone Laplace
+
+CmdStan accepts modes on the constrained scale and builds the Gaussian in unconstrained coordinates. A mode taken from an optimizer carries its Jacobian setting into the approximation. Both supported CmdStan releases consume the first numeric row of an optimizer CSV, so CmdStanD stages a mode containing only the final estimate before launching Laplace. The same handoff works with an in-memory optimizer result after its temporary files have been removed. [Mode handling and result semantics](laplace.md)
