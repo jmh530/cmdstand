@@ -21,7 +21,8 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - PR #23 added standalone generated quantities for retained and imported sampling chains and saved optimizer estimates. The prediction example uses the included Bernoulli fixture.
 - PR #24 added mean-field and full-rank ADVI. Both algorithms return the transformed variational location and approximate draws separately. Retained draws can supply standalone generated quantities.
 - PR #25 added Pathfinder support for single and multiple paths, optional importance resampling, and reopening primary and individual path CSVs.
-- Standalone Laplace supports optimizer results, saved optimizer CSVs and constrained JSON modes. The inference example runs optimization and Laplace with a shared Jacobian setting.
+- PR #26 added standalone Laplace support for optimizer results, saved optimizer CSVs and constrained JSON modes. The inference example runs optimization and Laplace with a shared Jacobian setting.
+- The opt-in DUB installer verifies and builds supported official releases. Existing installations can still be selected directly.
 
 ## Remaining release work
 
@@ -29,7 +30,6 @@ Each item calls for independent review and tests against the relevant CmdStan ve
 
 | Workstream | Deliverable and verification |
 | --- | --- |
-| Installation tools | Add an opt-in installer for supported official release archives. Cover integrity, incomplete installations, concurrent installation, platform prerequisites and existing-installation discovery. Keep caching best effort. |
 | Optional Mir | Stream numerical inputs by logical index, including transposed and strided slices. Test read-only output views across ranks and lifetimes and supply a runnable input/output example. Test the core dependency graph independently. |
 | Reliability and usability | Audit cleanup, child management, parsing, numerical semantics and public Ddoc across methods. Add linear, logistic and hierarchical examples, a practical inference guide and a focused clean-checkout review. Compare performance with the baseline before changing storage or parsers. |
 | Release | Test core and optional adapter as dependencies in clean DUB projects. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |

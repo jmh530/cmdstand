@@ -111,9 +111,25 @@ The [Mir example](examples/mir-draws/app.d) follows a scalar trace and computes 
 dub run --quiet --root=examples/mir-draws -- examples/draws/square.csv > traces.csv
 ```
 
-## Compile and sample
+## Set up CmdStan and sample
 
-Install [CmdStan](https://mc-stan.org/docs/cmdstan-guide/installation.html) and its GNU Make/C++ toolchain. The initial target releases are 2.39.0 and 2.40.0. Set `CMDSTAN` to the installation root or put a release under `~/.cmdstan/cmdstan-X.Y.Z`. An explicit installation uses `CmdStan.at(path)`. On Windows, make `mingw32-make`, the GNU toolchain and its runtime libraries available on PATH. Build staging and installation directories must have Make-compatible paths. Set `CompileOptions.stagingRoot` when the default temporary path contains spaces.
+If you already use CmdStan, pass its root to `CmdStan.at(path)` or set `CMDSTAN`. With `CMDSTAN` unset, `CmdStan.discover()` looks for versioned installations under `~/.cmdstan`. CmdStanD tests releases 2.39.0 and 2.40.0.
+
+### Install CmdStan from a checkout
+
+The optional `cmdstand:install` executable installs an official CmdStan release. First install a C++17 toolchain and GNU Make. On macOS use the Xcode Command Line Tools. On Windows use MSYS2 UCRT64 GCC and `mingw32-make`, with the UCRT64 `bin` and MSYS2 `usr/bin` directories on PATH. Extraction requires `tar`, and downloading requires `curl`. On Linux, the installer selects the x86-64 or AArch64 archive. Upstream also documents manual and conda installation, including options for other architectures. [CmdStan installation guide](https://mc-stan.org/docs/cmdstan-guide/installation.html)
+
+Run the installer from the CmdStanD repository root.
+
+```sh
+dub run :install -- --release=2.40.0 --jobs=2
+```
+
+The command verifies the archive against its pinned SHA-256 digest and builds under `~/.cmdstan/cmdstan-2.40.0` by default. Choose a different parent with `--dir=PATH` and point `CMDSTAN` at the versioned directory printed on success. Use a Make-compatible path without spaces, such as `C:\stan` on Windows. If your temporary directory contains spaces, set `CompileOptions.stagingRoot` to a compatible path for model compilation.
+
+Pass `--archive=PATH` to install from a matching official tarball offline. Use `--cache` to reuse verified archives under `DIR/cmdstan-archives`. If a cached archive is corrupt, the installer fetches and verifies a fresh copy. An invalid explicitly supplied archive stops the installation. Installation requires a new destination. If extraction or compilation fails, inspect the marked incomplete directory, resolve the build error, then remove that incomplete directory before retrying.
+
+### Compile and run the Bernoulli model
 
 ```d
 import cmdstan;
