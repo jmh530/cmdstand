@@ -1,11 +1,47 @@
-/// Optional Mir ndslice adapter for per-chain CmdStan draws.
+/// Optional Mir ndslice adapters for Stan input data and per-chain draws.
 module cmdstan.mir;
 
+public import cmdstan.json : asStanArray;
 import cmdstan.csv : CsvException, DrawView;
 import mir.ndslice.slice : Slice, Universal;
 import std.exception : enforce;
 import std.meta : allSatisfy, Filter;
 import std.traits : isIntegral;
+
+unittest
+{
+    import cmdstan.json : StanDataException, writeStanJson;
+    import mir.ndslice.dynamic : strided, transposed;
+    import mir.ndslice.slice : sliced;
+    import std.array : appender;
+    import std.exception : assertThrown;
+
+    string encode(S)(S slice)
+    {
+        auto sink = appender!string;
+        writeStanJson(sink, ["x": slice.asStanArray]);
+        return sink.data;
+    }
+    const data = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    assert(encode(data.sliced) == `{"x":[0,1,2,3,4,5,6,7,8,9,10,11]}`);
+    auto matrix = data.sliced(3, 4);
+    assert(encode(matrix.strided!1(2).transposed) == `{"x":[[0,4,8],[2,6,10]]}`);
+    assert(encode(data.sliced(2, 2, 3)) ==
+        `{"x":[[[0,1,2],[3,4,5]],[[6,7,8],[9,10,11]]]}`);
+    assert(encode(matrix[0 .. 2, 0 .. 0]) == `{"x":[[],[]]}`);
+    assert(encode(matrix[0 .. 0, 0 .. 3]) == `{"x":[]}`);
+
+    auto first = matrix[0 .. 0, 0 .. 2].asStanArray;
+    auto second = matrix[0 .. 0, 0 .. 3].asStanArray;
+    auto sink = appender!string;
+    assertThrown!StanDataException(writeStanJson(sink, ["x": [first, second]]));
+    auto xs = [0.0, double.infinity, -double.infinity, double.nan];
+    auto view = xs.sliced(2, 2).asStanArray;
+    xs[0] = 1;
+    sink = appender!string;
+    writeStanJson(sink, ["x": [view, view]]);
+    assert(sink.data == `{"x":[[[1,"Inf"],["-Inf","NaN"]],[[1,"Inf"],["-Inf","NaN"]]]}`);
+}
 
 version (unittest)
 {
