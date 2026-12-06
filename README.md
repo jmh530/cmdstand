@@ -291,6 +291,16 @@ For a run retained with `SampleOptions.outputDir`, use the paths in `fit.artifac
 
 ### Check sampler diagnostics
 
+The [hierarchical logistic example](examples/hierarchical-logistic/app.d) models successes out of a known number of trials in four groups. Each group has its own log odds of success. A shared population mean and scale let the groups inform one another. The example sets the target acceptance probability to 0.9, samples four chains two at a time, and reports divergences and maximum tree depth hits for each chain.
+
+Run it from the repository root with an existing CmdStan installation:
+
+```sh
+dub run --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan
+```
+
+`fit.variable("probability").series(0)` returns one trace per chain for the first group. The example prints the mean of each trace, then checks every group's probability against the population parameters and group offset from that same chain and draw.
+
 Pass the saved chains from one HMC fit to `diagnose` to check for divergences, maximum tree depth, and other sampling problems. A completed check returns CmdStan's report, including any findings. A failed invocation raises `DiagnoseException` with the tool's error output.
 
 ```d
