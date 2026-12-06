@@ -1,7 +1,7 @@
 /// Command-line installation of supported official CmdStan release archives.
 module cmdstan.installer;
 
-import cmdstan.internal.workspace : fullPath, installMarker, makeCompatiblePath, newDirectory,
+import cmdstan.internal.workspace : copyFileContents, fullPath, installMarker, makeCompatiblePath, newDirectory,
                                     removeArtifactDirectory, resolvedDirectory;
 import cmdstan.installation : defaultInstallParent;
 import std.algorithm : canFind;
@@ -69,17 +69,6 @@ private void downloadRelease(Release release, string archive, string scratch)
         "--proto-redir", "=https", "--output", archive, url], scratch);
 }
 
-// Copy only the bytes. Windows file copies also inherit the source's read-only
-// attribute, which prevents removal of installer-owned scratch files.
-private void copyArchive(string source, string destination)
-{
-    auto input = File(source, "rb");
-    auto output = File(destination, "wb");
-    foreach (chunk; input.byChunk(64 * 1024))
-        output.rawWrite(chunk);
-    output.close();
-}
-
 private string prepareArchive(alias download = downloadRelease)(Release release, string scratch,
                                                                 string local, string cache)
 {
@@ -87,7 +76,7 @@ private string prepareArchive(alias download = downloadRelease)(Release release,
     auto cached = cache.length ? buildPath(cache, release.archive) : null;
     if (local.length)
     {
-        copyArchive(local, archive);
+        copyFileContents(local, archive);
     }
     else
     {
@@ -99,7 +88,7 @@ private string prepareArchive(alias download = downloadRelease)(Release release,
             try
             {
                 enforce(isFile(cached), "Expected a regular archive file");
-                copyArchive(cached, snapshot);
+                copyFileContents(cached, snapshot);
                 enforce(checksum(snapshot) == release.sha256, "SHA-256 mismatch");
                 return snapshot;
             }
@@ -116,7 +105,7 @@ private string prepareArchive(alias download = downloadRelease)(Release release,
             auto staging = newDirectory(cache, ".cmdstand-archive-");
             scope (exit) removeArtifactDirectory(staging);
             auto verified = buildPath(staging, release.archive);
-            copyArchive(archive, verified);
+            copyFileContents(archive, verified);
             rename(verified, cached);
         }
         catch (Exception e) { stderr.writeln("Could not cache ", cached, ": ", e.msg); }

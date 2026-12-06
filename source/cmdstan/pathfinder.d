@@ -432,8 +432,8 @@ PathfinderResult pathfinder(T)(CompiledModel model, auto ref const T data, Pathf
 
 private MethodRun executePathfinder(T)(string executable, auto ref const T data, PathfinderOptions options)
 {
+    import cmdstan.internal.workspace : copyFileContents;
     import std.array : join;
-    import std.file : copy;
     import std.path : extension;
     auto args = arguments(options);
     auto files = options.initialPerPath;
@@ -456,10 +456,40 @@ private MethodRun executePathfinder(T)(string executable, auto ref const T data,
             auto path = inputPath(file.path);
             enforce!InferenceException(extension(path) == ".json", "Expected an initialization JSON file");
             auto name = "initial-" ~ i.to!string ~ ".json";
-            copy(path, buildPath(directory, name));
+            copyFileContents(path, buildPath(directory, name));
             names ~= name;
         }
         return ["init=" ~ names.join(",")];
     }
     return executeMethod(executable, data, args, options.run, &stage);
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
+    import std.exception : collectException;
+    import std.file : dirEntries, readText, SpanMode, write;
+    import std.range : empty;
+
+    auto root = newDirectory(null, "pf-init-");
+    scope (exit) removeArtifactDirectory(root);
+    auto init = buildPath(root, "init.json");
+    auto missing = buildPath(root, "missing.json");
+    auto runs = newDirectory(root, "runs-");
+    write(init, "{}");
+    version (Windows)
+    {
+        import core.sys.windows.windows : FILE_ATTRIBUTE_READONLY;
+        import std.file : getAttributes, setAttributes;
+        auto attributes = getAttributes(init);
+        setAttributes(init, attributes | FILE_ATTRIBUTE_READONLY);
+    }
+    scope (exit) { version (Windows) setAttributes(init, attributes); }
+    PathfinderOptions options;
+    options.initialPerPath = [JsonFile(init), JsonFile(missing)];
+    // The first file has been staged when the second fails, before launch.
+    auto error = collectException!InferenceException(runPathfinder(init, JsonFile(init), runs, options));
+    assert(error !is null && error.msg.canFind(missing));
+    assert(dirEntries(runs, SpanMode.shallow).empty && readText(init) == "{}");
+    version (Windows) assert(getAttributes(init) & FILE_ATTRIBUTE_READONLY);
 }
