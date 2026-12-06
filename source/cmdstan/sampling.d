@@ -19,6 +19,8 @@ import std.stdio : File, stdin;
 import std.traits : isArray, Unqual;
 import std.typecons : Nullable;
 
+/// Sampling option, process or result-validation failure. Inspect `chains` for available
+/// process states and log paths. Errors raised before supervision can have no chain reports.
 class SamplingException : Exception
 {
     /// Requested chains in launch order, including those still queued on failure.
@@ -41,11 +43,15 @@ final class Cancellation
 /// Settings shared by file-oriented and in-memory sampling.
 struct SampleOptions
 {
+    /// Number of chains and maximum number of concurrent chain processes.
     uint chains = 1, parallelChains = 1;
+    /// Warmup and sampling iterations per chain, and the interval between saved draws.
     uint warmup = 1_000, samples = 1_000, thin = 1;
     uint seed; /// Zero selects one random positive seed for the run.
+    /// Whether to retain warmup draws and whether to initialize at zero on the unconstrained scale.
     bool saveWarmup, zeroInit;
     string outputDir; /// Optional parent for persistent high-level runs.
+    /// Optional cancellation token shared with the supervisor.
     Cancellation cancellation;
     /// Maximum threads per chain process, from 1 (default) to int.max.
     /// Values above one require a model compiled with Stan thread support.
@@ -72,6 +78,7 @@ struct SampleOptions
     void delegate(SampleProgress) onProgress;
 }
 
+/// State of a requested chain process, from queuing through termination.
 enum ChainState { queued, running, succeeded, failed, cancelled }
 
 /// Source of a progress notification.
@@ -83,20 +90,30 @@ enum SampleMessage { state, stdout, stderr }
 /// exception contains the authoritative final states, including queued siblings.
 struct SampleProgress
 {
+    /// CmdStan ID of the chain producing this event.
     uint chainId;
+    /// Observed process state at the time of the notification.
     ChainState state;
+    /// State change or log stream that produced the event.
     SampleMessage source;
+    /// Log bytes for stdout or stderr events, empty for state changes.
     string text;
     /// Wall time since this chain was launched, including polling latency.
     Duration elapsed;
 }
 
+/// Execution report for one requested chain. Queued chains have no command or log paths.
 struct ChainRun
 {
+    /// Requested CmdStan chain ID.
     uint id;
+    /// Last observed process state.
     ChainState state;
+    /// Recorded child exit status. Check the process state to establish success.
     int exitCode;
+    /// Paths assigned during launch preparation. Files can be absent after a failed launch.
     string csv, stdoutLog, stderrLog;
+    /// Executable and argument vector prepared for the child.
     string[] argv;
     /// Adapted metric JSON when saveMetric is requested, otherwise empty.
     string metricFile;
@@ -105,10 +122,14 @@ struct ChainRun
     private MonoTime started;
 }
 
+/// File-oriented sampling result. The caller owns the retained directory and its contents.
 struct SampleRun
 {
+    /// Parent of the individual chain directories.
     string directory;
+    /// Seed shared by the chains of this run.
     uint seed;
+    /// Process reports in requested chain order.
     ChainRun[] chains;
 }
 
@@ -407,6 +428,9 @@ package string tail(string path)
     return cast(string) f.rawRead(new ubyte[cast(size_t)n]);
 }
 
+/// Validated draws in D-owned storage. Views keep the data alive after closing the model
+/// or removing the CSV files. Keep the files listed by `csvPaths` for operations that
+/// reread them, including standalone generated quantities.
 struct SampleFit
 {
     private ChainDraws[] draws;

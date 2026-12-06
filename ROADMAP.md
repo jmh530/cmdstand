@@ -29,6 +29,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 
 - The [inference walkthrough](docs/inference-workflow.md) follows a standalone core DUB application from fitting through prediction in a second session. Its example ran on Windows with LDC 1.43.0 against CmdStan 2.39.0 and 2.40.0 using the retained chain files.
 - External DUB consumers exercised the core and optional Mir adapter on Windows and Ubuntu with LDC 1.43.0 and DMD 2.114.0. The CI consumer checks resolve path dependencies with registry access disabled, verify the standalone dependency graph, and exercise native draws, transposed Mir inputs and non-square posterior slices.
+- The [local API reference](README.md#api-reference) indexes the public core modules and documents model, draw and file lifetimes. The optional Mir reference includes a fixture-backed slice example. Generated links, member entries and examples were checked on Windows and Ubuntu.
 
 ## Remaining release work
 
@@ -36,7 +37,7 @@ Each item calls for independent review and tests against the relevant CmdStan ve
 
 | Workstream | Deliverable and verification |
 | --- | --- |
-| Reliability and usability | Audit cleanup, child management, parsing, numerical semantics and public Ddoc across methods. Complete a focused clean-checkout review. Compare performance with the baseline before changing storage or parsers. |
+| Reliability and usability | Audit cleanup, child management, parsing and numerical semantics. Complete a focused clean-checkout review, including regeneration of the public reference. Compare performance with the baseline before changing storage or parsers. |
 | Release | Verify the consumer checks on the release revision. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |
 
 ## Dependencies and open decisions

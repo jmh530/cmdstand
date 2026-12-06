@@ -4,6 +4,9 @@
     "license": "BSD-3-Clause",
     "targetType": "library",
     "subPackages": ["mir", "install"],
+    "buildTypes": {
+        "docs": {"buildOptions": ["syntaxOnly", "warnings"], "dflags": ["-oq", "-Dddocs"]}
+    },
     "configurations": [
         {"name": "library"},
         {"name": "unittest", "targetType": "executable", "mainSourceFile": "tests/main.d"}

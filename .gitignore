@@ -1,4 +1,6 @@
 .dub/
+/docs/*.html
+/docs.json
 dub.selections.json
 *.exe
 *.obj

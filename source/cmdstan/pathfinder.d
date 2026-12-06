@@ -40,7 +40,9 @@ struct PathfinderOptions
 /// files. Check the run logs for warnings about paths that failed.
 struct PathfinderPath
 {
+    /// CmdStan ID assigned to this path.
     uint id;
+    /// Expected locations of this path's draws and JSON diagnostics.
     string csv, diagnostics;
 }
 

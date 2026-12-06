@@ -10,6 +10,7 @@ import std.range.primitives : put;
 import std.stdio : File;
 import std.traits;
 
+/// Data that cannot be represented as a named Stan JSON input.
 class StanDataException : Exception
 {
     /// Inherit the standard exception constructors.

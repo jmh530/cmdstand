@@ -381,6 +381,16 @@ Use `model.pathfinder(data, options)` for a single L-BFGS path or a multi-path a
 
 Set `OptimizeOptions.jacobian = true` before optimizing to find a posterior mode in unconstrained coordinates. Pass the resulting fit to `model.laplace(data, mode, options)`. CmdStanD uses the final estimate, inherits the optimizer's Jacobian setting, and returns draws on the model's constrained scale. The [Laplace guide](docs/laplace.md) covers saved optimizer CSVs, JSON modes and the two log-density columns.
 
+## API reference
+
+Generate the core reference from the repository root with DUB, then open `docs/cmdstan.html` in a browser. The index links to model compilation, inference methods, posterior draws, diagnostics and run files.
+
+```sh
+dub build --build=docs
+```
+
+To include the optional Mir adapter, run `dub build :mir --build=docs` from the same directory and open `docs/cmdstan.mir.html` for slice selection and input serialization guidance.
+
 ## Development
 
 - `dub test` runs fixture, discovery, and data tests.
