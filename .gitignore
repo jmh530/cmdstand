@@ -20,5 +20,6 @@ __test__*
 /benchmarks/bench-csv
 /examples/predict/predict-demo
 /examples/inference-methods/inference-methods-demo
+/examples/hierarchical-logistic/hierarchical-logistic
 /install/cmdstand-install
 /install/cmdstand-install-test-*

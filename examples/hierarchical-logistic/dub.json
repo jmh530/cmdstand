@@ -1,0 +1,7 @@
+{
+    "name": "hierarchical-logistic",
+    "targetType": "executable",
+    "sourceFiles": ["app.d"],
+    "mainSourceFile": "app.d",
+    "dependencies": {"cmdstand": {"path": "../.."}}
+}

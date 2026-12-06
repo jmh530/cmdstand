@@ -33,6 +33,7 @@ jobs:
       - run: dub run --root=tests/process --skip-registry=all
       - run: dub build --root=examples/bernoulli --skip-registry=all
       - run: dub build --root=examples/inference-methods --skip-registry=all
+      - run: dub build --root=examples/hierarchical-logistic --skip-registry=all
 
   mir:
     strategy: *compiler-matrix
@@ -100,6 +101,9 @@ jobs:
       - name: Sample linear regression with Mir input and output
         if: runner.os == 'Linux'
         run: dub run --root=examples/mir-regression -- examples/mir-regression/regression.stan
+      - name: Check hierarchical logistic probabilities against Stan
+        if: runner.os == 'Linux'
+        run: dub run --root=examples/hierarchical-logistic --skip-registry=all -- examples/hierarchical-logistic/survey.stan
       - name: Probe model build reuse on macOS
         if: runner.os == 'macOS'
         shell: bash
