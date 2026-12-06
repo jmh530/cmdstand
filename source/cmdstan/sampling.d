@@ -585,12 +585,13 @@ unittest
 // header. Resolve the file's position independently of the caller's ordering.
 private uint nativeChainId(ref const ChainDraws chain, string path)
 {
-    import std.algorithm : endsWith, startsWith;
+    import std.algorithm : filter;
     import std.conv : ConvException;
-    import std.path : baseName, extension, stripExtension;
-    import std.string : indexOf, replace, split;
+    import std.path : baseName, extension, filenameCmp, pathSplitter, stripExtension;
+    import std.range : retro;
+    import std.string : indexOf, lastIndexOf, replace, split;
     auto name = baseName(path);
-    auto output = chain.outputFile.replace("\\", "/");
+    string output = chain.outputFile;
     auto start = chain.chainId;
     auto count = chain.nativeChainCount;
     auto invalid = "Cannot determine native chain ID for " ~ path;
@@ -600,17 +601,42 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
     {
         auto names = output.split(",");
         enforce!SamplingException(names.length == count, invalid);
-        auto actual = fullPath(path).replace("\\", "/");
-        size_t match, matches, best;
-        foreach (i, recorded; names)
+        auto actual = fullPath(path);
+        int pathScore(string recorded)
         {
             if (!extension(recorded).length) recorded ~= ".csv";
-            if (baseName(recorded) != name) continue;
-            // A full path distinguishes identically named files in separate
-            // directories. A unique basename still works after relocation.
-            size_t score = 1;
-            if (actual == recorded) score = 3;
-            else if (actual.endsWith("/" ~ recorded)) score = 2;
+            if (filenameCmp(baseName(recorded), name) != 0) return 0;
+            // Ignore redundant separators and ".". Keep ".." as a component:
+            // a preceding directory can be a symlink. A unique basename is
+            // sufficient if the original directory layout was lost.
+            auto fromFile = actual.pathSplitter.retro.filter!(part => part != ".");
+            auto fromHeader = recorded.pathSplitter.retro.filter!(part => part != ".");
+            while (!fromFile.empty && !fromHeader.empty &&
+                   filenameCmp(fromFile.front, fromHeader.front) == 0)
+            {
+                fromFile.popFront();
+                fromHeader.popFront();
+            }
+            if (!fromHeader.empty) return 1;
+            return fromFile.empty ? 3 : 2;
+        }
+        size_t match, matches;
+        int best;
+        foreach (i, recorded; names)
+        {
+            auto score = pathScore(recorded);
+            version (Posix)
+            {
+                // Prefer a matching native path. A backslash is legal in any
+                // POSIX component, but Windows headers can travel with a fit.
+                if (score > 1) score += 2;
+                else if (recorded.indexOf('\\') >= 0)
+                {
+                    import std.algorithm : max;
+                    score = max(score, pathScore(recorded.replace("\\", "/")));
+                }
+            }
+            if (score == 0) continue;
             if (score > best) { best = score; matches = 0; }
             if (score == best) { match = i; ++matches; }
         }
@@ -618,17 +644,72 @@ private uint nativeChainId(ref const ChainDraws chain, string path)
         return start + cast(uint) match;
     }
 
+    version (Posix)
+        if (name.indexOf('\\') < 0) output = output.replace("\\", "/");
     auto prefix = stripExtension(baseName(output)) ~ "_";
     auto suffix = extension(baseName(output));
     if (!suffix.length) suffix = ".csv";
-    enforce!SamplingException(name.startsWith(prefix) && name.endsWith(suffix)
-                              && name.length > prefix.length + suffix.length, invalid);
-    auto digits = name[prefix.length .. $ - suffix.length];
+    auto stem = stripExtension(name);
+    auto separator = stem.lastIndexOf('_');
+    enforce!SamplingException(separator >= 0, invalid);
+    auto digits = stem[separator + 1 .. $];
+    enforce!SamplingException(digits.length && filenameCmp(name, prefix ~ digits ~ suffix) == 0, invalid);
     uint id;
     try { id = digits.to!uint; }
     catch (ConvException e) { throw new SamplingException(invalid); }
     enforce!SamplingException(id >= start && id - start < count && digits == id.to!string, invalid);
     return id;
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    import std.file : readText, write;
+    auto directory = newDirectory(null, "native-chains-");
+    scope (exit) rmdirRecurse(directory);
+    auto left = buildPath(directory, "left");
+    auto right = buildPath(directory, "right");
+    mkdir(left);
+    mkdir(right);
+    auto a = buildPath(left, "draws.csv");
+    auto b = buildPath(right, "draws.csv");
+    auto fixture = readText("tests/fixtures/matrix.csv");
+    auto header = "# model = matrix_model\n# num_chains = 2\n# output\n# file = ";
+    auto native = header ~ "./left/draws.csv,./right/./draws.csv\n" ~ fixture;
+    write(a, native);
+    write(b, native);
+    auto fit = readSampleFit(b, a);
+    assert(fit.chain(0).chainId == 8 && fit.chain(1).chainId == 7);
+    auto moved = buildPath(directory, "draws.csv");
+    write(moved, native);
+    assertThrown!SamplingException(readSampleFit(moved));
+
+    version (Windows)
+    {
+        assert(readSampleFit(buildPath(left, "DRAWS.CSV")).chain(0).chainId == 7);
+        auto numbered = buildPath(directory, "NUMBERED_8.CSV");
+        write(numbered, header ~ "numbered.csv\n" ~ fixture);
+        assert(readSampleFit(numbered).chain(0).chainId == 8);
+    }
+    version (Posix)
+    {
+        auto literal = buildPath(directory, `left\side`);
+        mkdir(literal);
+        auto c = buildPath(literal, "draws.csv");
+        auto literalHeader = header ~ `./left\side/draws.csv,./right/draws.csv` ~ "\n" ~ fixture;
+        write(c, literalHeader);
+        write(b, literalHeader);
+        assert(readSampleFit(c, b).chain(0).chainId == 7);
+        write(a, header ~ `.\left\draws.csv,.\right\draws.csv` ~ "\n" ~ fixture);
+        assert(readSampleFit(a).chain(0).chainId == 7);
+    }
+    write(a, header ~ "draws.csv,left/draws.csv\n" ~ fixture);
+    assertThrown!SamplingException(readSampleFit(a));
+    auto nested = buildPath(left, "nested");
+    mkdir(nested);
+    auto nestedCsv = buildPath(nested, "draws.csv");
+    write(nestedCsv, header ~ "nested/draws.csv,left/nested/draws.csv\n" ~ fixture);
+    assertThrown!SamplingException(readSampleFit(nestedCsv));
 }
 
 package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOptions o,

@@ -354,8 +354,10 @@ private void checkImportedChainIds(CompiledModel model, JsonFile data, string ro
     assert(native.chain(0).column("theta") == readSampleCsv(b).column("theta"));
     assert(readSampleFit(b).chain(0).chainId == 8);
     assertThrown!SamplingException(readSampleFit(b, b));
-    sample("left.csv,right.csv", "7", "2");
-    auto named = readSampleFit(buildPath(root, "right.csv"), buildPath(root, "left.csv"));
+    mkdir(buildPath(root, "left"));
+    mkdir(buildPath(root, "right"));
+    sample("./left/draws.csv,./right/draws.csv", "7", "2");
+    auto named = readSampleFit(buildPath(root, "right", "draws.csv"), buildPath(root, "left", "draws.csv"));
     assert(named.chain(0).chainId == 8 && named.chain(1).chainId == 7);
     sample("zero.csv", "0", "1");
     sample("one.csv", "1", "1");
