@@ -28,6 +28,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - The inference output audit covered partial runs, unreadable output and reuse of fitted results. Live sampling decode errors retain chain reports and the underlying exception. Generated quantities validates each group before launching the next. Pathfinder stages caller-owned read-only initialization files with removable private copies. Integration coverage includes reopening retained sampling CSVs for predictions and reusing both transient optimizer estimates and reopened optimizer CSVs for Laplace.
 
 - The [inference walkthrough](docs/inference-workflow.md) follows a standalone core DUB application from fitting through prediction in a second session. Its example ran on Windows with LDC 1.43.0 against CmdStan 2.39.0 and 2.40.0 using the retained chain files.
+- External DUB consumers exercised the core and optional Mir adapter on Windows and Ubuntu with LDC 1.43.0 and DMD 2.114.0. The CI consumer checks resolve path dependencies with registry access disabled, verify the standalone dependency graph, and exercise native draws, transposed Mir inputs and non-square posterior slices.
 
 ## Remaining release work
 
@@ -36,7 +37,7 @@ Each item calls for independent review and tests against the relevant CmdStan ve
 | Workstream | Deliverable and verification |
 | --- | --- |
 | Reliability and usability | Audit cleanup, child management, parsing, numerical semantics and public Ddoc across methods. Complete a focused clean-checkout review. Compare performance with the baseline before changing storage or parsers. |
-| Release | Test core and optional adapter as dependencies in clean DUB projects. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |
+| Release | Verify the consumer checks on the release revision. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |
 
 ## Dependencies and open decisions
 
