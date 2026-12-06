@@ -247,7 +247,7 @@ private void checkWithinChainThreads(CmdStan stan, string root)
 
 private void checkSummary(CmdStan stan, string[] paths, string directory)
 {
-    import std.exception : assertThrown;
+    import std.exception : assertThrown, collectException;
     import std.math : isClose, isNaN;
     auto table = stan.summary(paths);
     double total = 0;
@@ -280,6 +280,29 @@ private void checkSummary(CmdStan stan, string[] paths, string directory)
     auto invalid = buildPath(directory, "invalid chain.csv");
     std.file.write(invalid, "not a sampling CSV\n");
     assertThrown!SummaryException(stan.summary(invalid));
+
+    // A comment inside saved warmup makes both utilities stop skipping draws early.
+    auto annotated = buildPath(directory, "annotated warmup.csv");
+    {
+        auto input = File(paths[0], "rb");
+        auto output = File(annotated, "wb");
+        bool afterHeader, inserted;
+        foreach (line; input.byLine())
+        {
+            output.writeln(line);
+            if (afterHeader && !inserted)
+            {
+                output.writeln("# imported chain annotation");
+                inserted = true;
+            }
+            if (line.length && line[0] != '#') afterHeader = true;
+        }
+        assert(inserted);
+    }
+    auto summaryError = collectException!SummaryException(stan.summary(annotated));
+    auto diagnoseError = collectException!DiagnoseException(stan.diagnose(annotated));
+    foreach (error; [cast(Exception) summaryError, diagnoseError])
+        assert(error !is null && error.msg.canFind("comment before the end of saved warmup"));
 }
 
 private void checkDiagnose(CmdStan stan, string directory)
