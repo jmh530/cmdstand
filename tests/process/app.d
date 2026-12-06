@@ -240,6 +240,36 @@ int main(string[] args)
     }
     auto input = JsonFile(buildPath(root, "borrowed data.json"));
     {
+        import cmdstan.internal.workspace : removeArtifactDirectory;
+        import std.algorithm : canFind;
+        import std.exception : collectException;
+        auto model = CompiledModel.open(thisExePath());
+        scope (exit) model.close();
+        SampleOptions decode;
+        decode.chains = 2;
+        decode.chainIds = [7u, 0u];
+        decode.samples = decode.threadsPerChain = 2;
+        decode.warmup = 1;
+        foreach (scenario; ["missing CSV", "truncated CSV", "different schema", "missing ID"])
+        {
+            write(input.path, scenario);
+            decode.outputDir = scenario == "truncated CSV" ? null : root;
+            auto error = collectException!SamplingException(model.sample(input, decode));
+            assert(error !is null && error.next !is null, scenario);
+            assert(error.chains.length == 2 && error.chains[0].id == 7 && error.chains[1].id == 0);
+            auto directory = dirName(dirName(error.chains[1].csv));
+            scope (exit) removeArtifactDirectory(directory);
+            assert(error.msg.canFind("Chain 0") && error.msg.canFind(directory), error.msg);
+            foreach (ref chain; error.chains)
+            {
+                assert(chain.state == ChainState.succeeded && chain.exitCode == 0);
+                assert(chain.argv.length && exists(chain.stdoutLog) && exists(chain.stderrLog));
+            }
+            assert(readSampleCsv(error.chains[0].csv).column("theta") == [1, 2]);
+            assert(exists(error.chains[1].csv) == (scenario != "missing CSV"));
+        }
+    }
+    {
         import std.exception : assertThrown;
         auto previous = getcwd();
         chdir(root);
@@ -414,6 +444,17 @@ private int fakeChild(string[] args)
     auto scenario = readText(input);
     enforce(threads == (scenario == "inspect init" ? "1" : "2"));
     enforce(environment["STAN_NUM_THREADS"] == threads);
+    if (scenario == "missing CSV" || scenario == "truncated CSV" ||
+        scenario == "different schema" || scenario == "missing ID")
+    {
+        string csv = "# method = sample\n# num_warmup = 1\n# num_samples = 2\n" ~
+                     "# thin = 1\n# save_warmup = 0\n";
+        if (id != "0" || scenario != "missing ID") csv ~= "# id = " ~ id ~ "\n";
+        csv ~= id == "0" && scenario == "different schema" ? "other\n" : "theta\n";
+        csv ~= id == "0" && scenario == "truncated CSV" ? "1\n" : "1\n2\n";
+        if (id != "0" || scenario != "missing CSV") write(output, csv);
+        return 0;
+    }
     if (scenario == "inspect init")
     {
         write(output, readText(initial));
