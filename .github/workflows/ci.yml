@@ -29,6 +29,9 @@ jobs:
             throw "Unexpected core build graph: $active"
           }
       - run: dub test --skip-registry=all
+      - name: Run standalone DUB consumer offline
+        shell: pwsh
+        run: ./tests/consumers/check.ps1 core
       - run: dub test :install --skip-registry=all
       - run: dub run --root=tests/process --skip-registry=all
       - run: dub build --root=examples/bernoulli --skip-registry=all
@@ -44,6 +47,9 @@ jobs:
         with:
           compiler: ${{ matrix.compiler }}
       - run: dub test :mir
+      - name: Run Mir DUB consumer from cached dependencies
+        shell: pwsh
+        run: ./tests/consumers/check.ps1 mir
       - run: dub test
         working-directory: mir
       - name: Check Mir example traces
