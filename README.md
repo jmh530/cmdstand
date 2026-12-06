@@ -2,6 +2,8 @@
 
 CmdStanD is an independent D interface to existing CmdStan installations. The DUB package is `cmdstand` and the import is `cmdstan`. Its core requires Phobos. Reading a saved chain or writing data works without CmdStan.
 
+To fit a model from your own DUB application, inspect its chains, and use the saved draws to predict in a later session, follow the [inference walkthrough](docs/inference-workflow.md).
+
 ## Start with files
 
 ```d
