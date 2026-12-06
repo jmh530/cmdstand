@@ -47,7 +47,7 @@ struct GeneratedQuantitiesResult
 }
 
 private GeneratedQuantitiesRun executeGenerated(T)(string executable, auto ref const T data,
-    const(string)[] files, GeneratedQuantitiesOptions options)
+    const(string)[] files, GeneratedQuantitiesOptions options, GeneratedQuantitiesResult* decoded = null)
 {
     enforce!InferenceException(files.length && files.length <= int.max && options.firstId >= 0 &&
         files.length - 1 <= cast(size_t)(int.max - options.firstId),
@@ -80,13 +80,20 @@ private GeneratedQuantitiesRun executeGenerated(T)(string executable, auto ref c
             count = stageFittedCsv(path, buildPath(directory, "fitted.csv"));
             return ["fitted_params=fitted.csv", "id=" ~ id.to!string];
         }
+        MethodRun process;
         try
         {
-            auto process = executeMethod(executable, input, ["generate_quantities"], options.run, &stage);
+            process = executeMethod(executable, input, ["generate_quantities"], options.run, &stage);
             retainFailure = true;
             run.processes ~= process;
             run.csvFiles ~= process.csv;
             run.drawCounts ~= count;
+            if (decoded !is null)
+            {
+                (*decoded).appendGroup(process.csv);
+                enforce!CsvException(decoded.groups[$-1].rowCount == count,
+                                     process.csv ~ ": expected one generated row per fitted draw");
+            }
         }
         catch (InferenceException e)
         {
@@ -98,8 +105,10 @@ private GeneratedQuantitiesRun executeGenerated(T)(string executable, auto ref c
         catch (Exception e)
         {
             if (!retainFailure) throw e;
-            throw new InferenceException(e.msg ~ "\nFitted input: " ~ path ~
-                                         "\nPrediction directory: " ~ run.directory);
+            auto error = new InferenceException(e.msg ~ "\nFitted input: " ~ path ~
+                                                "\nPrediction directory: " ~ run.directory, e);
+            error.run = process;
+            throw error;
         }
     }
     return run;
@@ -200,30 +209,24 @@ unittest
         options = Output retention, RNG and execution settings.
     Returns: Owned generated quantities. Successful transient runs release staged files and logs.
     Throws: Exception for incompatible draws, model/process failure, or malformed output.
+        Each output is validated before launching the next input. A decoding failure
+        identifies the fitted input and retains the failed and preceding runs.
 +/
 GeneratedQuantitiesResult generateQuantities(T)(CompiledModel model, auto ref const T data,
     const(string)[] files, GeneratedQuantitiesOptions options = GeneratedQuantitiesOptions.init)
 {
-    auto run = executeGenerated(model.executableForRun, data, files, options);
-    size_t index;
+    GeneratedQuantitiesResult result;
+    auto run = executeGenerated(model.executableForRun, data, files, options, &result);
     try
     {
-        GeneratedQuantitiesResult result;
-        foreach (i, path; run.csvFiles)
-        {
-            index = i;
-            result.appendGroup(path);
-            enforce!CsvException(result.groups[$-1].rowCount == run.drawCounts[i],
-                                 path ~ ": expected one generated row per fitted draw");
-        }
         if (options.run.outputDir.length) result.artifacts = run;
         else removeArtifactDirectory(run.directory);
         return result;
     }
     catch (Exception e)
     {
-        auto error = new InferenceException(e.msg ~ "\nPrediction directory: " ~ run.directory);
-        error.run = run.processes[index];
+        auto error = new InferenceException(e.msg ~ "\nPrediction directory: " ~ run.directory, e);
+        error.run = run.processes[$-1];
         throw error;
     }
 }

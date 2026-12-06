@@ -170,7 +170,10 @@ final class CompiledModel
             data = Values to serialize, or a borrowed JSON input.
             options = Typed sampling settings.
         Returns: Validated in-memory draws for every requested chain.
-        Throws: Exception for a closed model, invalid data, failed run or invalid CSV.
+        Throws: Exception for a closed model or invalid input. A SamplingException
+            from decoding a completed run identifies the affected chain and run
+            directory, includes all chain reports, and retains the original cause.
+            Process failures also raise SamplingException.
     +/
     SampleFit sample(T)(auto ref const T data, SampleOptions options = SampleOptions.init)
     {
@@ -187,7 +190,8 @@ final class CompiledModel
                 constrained scale. Existing files remain caller-owned.
         Returns: In-memory draws. Serialized initial values share the run's
             output lifetime, including retention when outputDir is supplied.
-        Throws: Exception for a closed model, invalid inputs or a failed run.
+        Throws: As for the data-only overload, including SamplingException for
+            process failures and invalid output from a completed run.
     +/
     SampleFit sample(T, I)(auto ref const T data, SampleOptions options, auto ref const I initial)
         if (is(I == struct) || isAssociativeArray!I || (isArray!I && !isSomeString!I))

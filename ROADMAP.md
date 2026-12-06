@@ -25,6 +25,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - The opt-in DUB installer verifies and builds supported official releases. Existing installations can still be selected directly.
 - The optional Mir workflow streams transposed and strided input slices to JSON and uses read-only posterior slices in a runnable regression example.
 - The core hierarchical logistic example demonstrates sampler tuning and per-chain diagnostics, and checks every group probability against the parameters of its draw.
+- The inference output audit covered partial runs, unreadable output and reuse of fitted results. Live sampling decode errors retain chain reports and the underlying exception. Generated quantities validates each group before launching the next. Pathfinder stages caller-owned read-only initialization files with removable private copies. Integration coverage includes reopening retained sampling CSVs for predictions and reusing both transient optimizer estimates and reopened optimizer CSVs for Laplace.
 
 ## Remaining release work
 

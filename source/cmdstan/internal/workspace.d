@@ -6,6 +6,18 @@ import std.uuid : randomUUID;
 
 package(cmdstan) enum installMarker = ".cmdstand-installing";
 
+// Only copy the contents. Windows file copies also inherit the source's
+// read-only attribute, which prevents cleanup of a staged input or archive.
+package(cmdstan) void copyFileContents(string source, string destination)
+{
+    import std.stdio : File;
+    auto input = File(source, "rb");
+    auto output = File(destination, "wb");
+    foreach (chunk; input.byChunk(64 * 1024))
+        output.rawWrite(chunk);
+    output.close();
+}
+
 package(cmdstan) bool makeCompatiblePath(string path)
 {
     import std.algorithm : canFind;

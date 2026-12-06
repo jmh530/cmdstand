@@ -22,6 +22,8 @@ import std.typecons : Nullable;
 class SamplingException : Exception
 {
     /// Requested chains in launch order, including those still queued on failure.
+    /// When decoding a completed run fails, process states and exit codes
+    /// describe the children, and their output and log paths remain available.
     ChainRun[] chains;
     mixin basicExceptionCtors;
 }
@@ -630,13 +632,23 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
     SampleFit fit;
     foreach (ref c; run.chains)
     {
-        auto draws = readSampleCsv(c.csv);
-        enforce!SamplingException(draws.chainId == c.id &&
-            draws.sampleCount == 1 + (o.samples - 1) / o.thin &&
-            draws.warmupCount == (o.sampler != Sampler.fixedParam && o.saveWarmup && o.warmup ?
-                                  1 + (o.warmup - 1) / o.thin : 0),
-            "Unexpected chain ID or draw counts in " ~ c.csv);
-        fit.append(draws, c.csv);
+        try
+        {
+            auto draws = readSampleCsv(c.csv);
+            enforce!SamplingException(draws.hasRecordedId && draws.chainId == c.id &&
+                draws.sampleCount == 1 + (o.samples - 1) / o.thin &&
+                draws.warmupCount == (o.sampler != Sampler.fixedParam && o.saveWarmup && o.warmup ?
+                                      1 + (o.warmup - 1) / o.thin : 0),
+                "Unexpected chain ID or draw counts in " ~ c.csv);
+            fit.append(draws, c.csv);
+        }
+        catch (Exception cause)
+        {
+            auto error = new SamplingException("Chain " ~ c.id.to!string ~ " output: " ~ cause.msg ~
+                                               "\nRun directory: " ~ directory, cause);
+            error.chains = run.chains;
+            throw error;
+        }
     }
     fit.seed = run.seed;
     if (o.outputDir.length)
