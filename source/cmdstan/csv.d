@@ -9,6 +9,7 @@ import std.stdio : File;
 import std.string : indexOf, strip;
 import std.typecons : Nullable;
 
+/// Invalid CSV data, incompatible draw layout or invalid column or coordinate selection.
 class CsvException : Exception
 {
     /// Inherit the standard exception constructors.
@@ -95,15 +96,18 @@ private SampleLayout sampleLayout(const string[string] settings, string path)
 /// CmdStan's elapsed time in seconds for one chain. Missing phases are null.
 struct ChainTiming
 {
+    /// Recorded warmup, sampling and total elapsed seconds, respectively.
     Nullable!double warmupSeconds, samplingSeconds, totalSeconds;
 }
 
 /// Recorded model and sampler configuration. Missing text fields are empty.
 struct ChainMetadata
 {
+    /// Model name, sampling algorithm and HMC engine from the CSV header.
     string model, algorithm, engine;
     /// Counts requested before thinning and the interval between saved draws.
     size_t samples, warmup, thin;
+    /// Whether the run was configured to save warmup draws.
     bool saveWarmup;
     /// The recorded NUTS maximum tree depth, or null if absent.
     Nullable!uint maxDepth;

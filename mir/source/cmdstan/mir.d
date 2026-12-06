@@ -1,4 +1,10 @@
-/// Optional Mir ndslice adapters for Stan input data and per-chain draws.
+/++ Optional Mir ndslice adapters, available through the `cmdstand:mir` DUB subpackage.
+
+    Use `asStanArray` on an input slice and keep its elements valid until JSON
+    serialization completes. The writer visits logical indices, including for transposed
+    and strided views. Use `asSlice` on a posterior variable to select a read-only
+    view of its draw buffer. The first axis is saved iteration.
++/
 module cmdstan.mir;
 
 public import cmdstan.json : asStanArray;
@@ -58,16 +64,27 @@ version (unittest)
     Returns: A read-only handle for selecting Mir slices from the draw buffer.
         Supply one selector per axis, starting with saved iteration. Each range
         retains an axis in the result and each integer selects one position.
+    Examples:
+    ---
+    import cmdstan.csv : readSampleCsv;
+    import cmdstan.mir : asSlice;
+
+    auto draws = readSampleCsv("tests/fixtures/matrix.csv").variable("m").asSlice;
+    auto trace = draws[0 .. $, 1, 2];
+    assert(trace[0] == 23 && trace[1] == 123);
+    ---
 +/
 IndexedDraws asSlice(DrawView view) @safe
 {
     return IndexedDraws(view);
 }
 
-///
 unittest
 {
     import cmdstan.csv : readSampleCsv;
+    auto draws = readSampleCsv(fixturePath("tests/fixtures/matrix.csv")).variable("m").asSlice;
+    auto values = draws[0 .. $, 1, 2];
+    assert(values[0] == 23 && values[1] == 123);
     auto a = readSampleCsv(fixturePath("mir/tests/groups.csv")).variable("A").asSlice;
     auto trace = a[0 .. $, 0, 1, 2];
     auto matrices = a[0 .. $, 0, 0 .. $, 0 .. $];

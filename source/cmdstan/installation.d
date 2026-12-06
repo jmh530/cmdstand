@@ -22,8 +22,11 @@ import std.string : splitLines, strip;
 version (Windows) private enum suffix = ".exe";
 else private enum suffix = "";
 
+/// Invalid or undiscoverable CmdStan installation.
 class InstallationException : Exception { mixin basicExceptionCtors; }
+/// Invalid summary inputs or an unsuccessful stansummary invocation.
 class SummaryException : Exception { mixin basicExceptionCtors; }
+/// Invalid diagnostic inputs or an unsuccessful diagnose invocation.
 class DiagnoseException : Exception { mixin basicExceptionCtors; }
 
 // Discovery and the optional installer must agree on the default location.
@@ -42,6 +45,8 @@ package(cmdstan) string defaultInstallParent()
     return buildPath(installHome(), ".cmdstan");
 }
 
+/// Model inspection or compilation failed. When compilation retained a build directory,
+/// inspect `directory` and its build.log if present.
 class CompilationException : Exception
 {
     /// Owned staging directory retained after a build attempt.

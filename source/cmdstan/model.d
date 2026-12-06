@@ -9,6 +9,9 @@ import std.file : copy, exists, isFile, mkdir;
 import std.path : absolutePath, baseName, buildPath, dirName;
 import std.traits : isArray, isAssociativeArray, isSomeString;
 
+/// One handle to a compiled executable. Assigning the reference shares the handle.
+/// Finish active calls before closing it, for example with `scope (exit) model.close();`.
+/// Closing releases the private build directory. Decoded results remain usable.
 final class CompiledModel
 {
     private string directory;
@@ -18,8 +21,10 @@ final class CompiledModel
         enforce(!closed, "Compiled model is closed");
         return executable;
     }
-    /// For reopened executables, the source, installation and version are unknown (empty).
-    immutable string executable, sourcePath, installationPath, cmdstanVersion;
+    /// Path to the model executable. For a privately built model it is valid until close.
+    immutable string executable;
+    /// Source path, CmdStan installation root and version. Empty for reopened executables.
+    immutable string sourcePath, installationPath, cmdstanVersion;
     /// Absolute path to the compiler and Make log until close. Empty for reopened executables.
     immutable string buildLogPath;
     package this(string directory, string executable, string source, string root, string release,
@@ -199,8 +204,8 @@ final class CompiledModel
         return sampleData(executableForRun, data, options, initial);
     }
 
-    /++ Returns: Closes the handle and releases any private build directory.
-            Borrowed and saved files remain caller-owned. Repeated calls are safe.
+    /++ Close this handle for all references to it and release any private build directory.
+        Borrowed executables and files written by `save` remain caller-owned. Repeated calls are safe.
         Throws: A filesystem exception when files cannot be removed.
     +/
     void close()

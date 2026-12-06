@@ -3,6 +3,9 @@
     "description": "Stream Mir ndslice input data and view CmdStanD draws",
     "license": "BSD-3-Clause",
     "targetType": "library",
+    "buildTypes": {
+        "docs": {"buildOptions": ["syntaxOnly", "warnings"], "dflags": ["-oq", "-Dddocs"]}
+    },
     "dependencies": {
         "cmdstand": {"path": ".."},
         "mir-algorithm": "~>3.22.5"

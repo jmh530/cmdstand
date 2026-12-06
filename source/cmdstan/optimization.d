@@ -25,6 +25,7 @@ struct OptimizeOptions
 {
     /// Execution settings, including initialization, seed, timeout and output retention.
     InferenceOptions run;
+    /// Select L-BFGS (default), BFGS or Newton.
     Optimizer algorithm = Optimizer.lbfgs;
     /// Maximum number of optimizer iterations.
     Nullable!int iterations;

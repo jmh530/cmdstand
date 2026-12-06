@@ -10,8 +10,11 @@ import std.typecons : Nullable, nullable;
 /// Diagnostics for a single chain. Unavailable statistics are null.
 struct ChainDiagnostics
 {
+    /// CmdStan chain ID reported by the fit.
     uint chainId;
+    /// Number of retained sampling draws after thinning.
     size_t savedDraws;
+    /// True when the recorded sampling algorithm is HMC.
     bool isHmc;
     /// Retained divergent transitions and transitions reaching this chain's NUTS maximum depth.
     Nullable!size_t divergences, maxDepthHits;
@@ -24,7 +27,9 @@ struct ChainDiagnostics
 /// Diagnostics in fit order. Totals require the corresponding count in every chain.
 struct SamplerDiagnostics
 {
+    /// One report per input chain, in fit order.
     ChainDiagnostics[] chains;
+    /// Sums across chains. A total is null if any chain lacks the corresponding count.
     Nullable!size_t totalDivergences, totalMaxDepthHits;
     /// Lowest E-BFMI across the fit. Null when any chain's E-BFMI is unavailable.
     Nullable!double minimumEbfmi;

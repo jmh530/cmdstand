@@ -24,7 +24,7 @@ struct LaplaceOptions
     Nullable!bool jacobian;
 }
 
-/// Owned approximate draws from one Gaussian approximation in unconstrained space.
+/// Owned draws on the constrained parameter scale from a Gaussian approximation in unconstrained space.
 struct LaplaceResult
 {
     /// One row per approximate draw. Includes the log_p__ and log_q__ columns.
