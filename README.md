@@ -343,6 +343,8 @@ auto successes = predictions.groups[0].column("successes");
 
 The prediction model must accept the original parameters in the same declaration order. Its data and generated quantities may change. Each output group corresponds to one supplied file, in order. A sampling CSV contributes its draws after warmup. An optimization CSV contributes only its final estimate, including when it contains iteration history. Check `mode.converged` before using that estimate. A variational CSV contributes its approximate posterior draws after the location row.
 
+`generateQuantities` checks each output before starting the next fitted file. If an output is missing or invalid, the exception names the fitted input and the retained prediction directory. Its `run` field gives the command, CSV and log paths for the affected input. Earlier inputs' outputs remain in the prediction directory for inspection.
+
 Set `options.run.outputDir` to retain prediction files for use with `readGeneratedQuantities`. Otherwise the returned tables own the decoded values and the successful run's temporary files are removed. To try the example with an existing CmdStan installation, run this command from the repository root with the included Bernoulli fixture.
 
 ```sh
