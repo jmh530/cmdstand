@@ -111,6 +111,23 @@ The [Mir example](examples/mir-draws/app.d) follows a scalar trace and computes 
 dub run --quiet --root=examples/mir-draws -- examples/draws/square.csv > traces.csv
 ```
 
+### Supply a Mir slice
+
+Use `asStanArray` for an ndslice field in the same struct or string-keyed associative array you would pass to `model.sample` or `writeStanJson`. The writer reads logical coordinates directly from the view. A transpose or stride changes which elements appear in JSON without packing a temporary matrix. The view borrows its input until serialization finishes.
+
+```d
+import cmdstan.json : writeStanJson;
+import cmdstan.mir : asStanArray;
+import mir.ndslice.dynamic : transposed;
+import mir.ndslice.slice : sliced;
+
+auto columns = [1, 2, 3, 10, 20, 30].sliced(2, 3);
+writeStanJson("data.json", ["X": columns.transposed.asStanArray]);
+// X is [[1,10],[2,20],[3,30]], suitable for Stan matrix[3, 2] X.
+```
+
+The [Mir linear regression example](examples/mir-regression/app.d) samples with a transposed design matrix, exposes the coefficients as read-only Mir slices, and checks all fitted means against the input rows. With CmdStan configured, run `dub run --root=examples/mir-regression -- examples/mir-regression/regression.stan` from the repository root.
+
 ## Set up CmdStan and sample
 
 If you already use CmdStan, pass its root to `CmdStan.at(path)` or set `CMDSTAN`. With `CMDSTAN` unset, `CmdStan.discover()` looks for versioned installations under `~/.cmdstan`. CmdStanD tests releases 2.39.0 and 2.40.0.

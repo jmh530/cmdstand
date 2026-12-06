@@ -1,6 +1,6 @@
 {
     "name": "mir",
-    "description": "Read-only Mir ndslice views of CmdStanD draws",
+    "description": "Stream Mir ndslice input data and view CmdStanD draws",
     "license": "BSD-3-Clause",
     "targetType": "library",
     "dependencies": {
