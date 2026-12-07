@@ -1,11 +1,12 @@
 module cmdstan.internal.buildrecord;
 
 import cmdstan.installation : CompilationException, CompileOptions;
+import cmdstan.internal.workspace : copyFileContents;
 import std.algorithm : canFind;
 import std.array : join;
 import std.conv : to;
 import std.exception : enforce;
-import std.file : copy, exists, isDir, readText, write;
+import std.file : exists, isDir, readText, write;
 import std.json : JSONType, JSONValue;
 import std.path : absolutePath, baseName, buildPath, dirName;
 import std.process : Config, spawnProcess, wait;
@@ -67,7 +68,7 @@ package(cmdstan) PreparedSource prepareSource(string stanc, string source, strin
     if ("included_files" in info.object && info["included_files"].array.length)
         runStanc(stanc, source, paths, ["--auto-format", "--canonicalize=includes"], staged, log);
     else
-        copy(source, staged);
+        copyFileContents(source, staged);
     paths[0] = dirName(source);
     auto input = File(staged, "rb");
     auto hash = digest!SHA256(input.byChunk(64 * 1024)).toHexString.idup;
