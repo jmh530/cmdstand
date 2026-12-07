@@ -410,6 +410,13 @@ private void checkInitialValues(CompiledModel model, JsonFile data, string root)
 
 private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string root)
 {
+    version (Windows)
+    {
+        import core.sys.windows.windows : FILE_ATTRIBUTE_READONLY;
+        auto attributes = getAttributes(source);
+        setAttributes(source, attributes | FILE_ATTRIBUTE_READONLY);
+    }
+    scope (exit) { version (Windows) setAttributes(source, attributes); }
     CompileOptions options;
     options.cacheDir = buildPath(root, "Bernoulli cache");
     auto first = stan.compile(source, options);
@@ -418,7 +425,10 @@ private CompiledModel checkCachedBernoulli(CmdStan stan, string source, string r
     auto hit = stan.compile(source, options);
     scope (failure) hit.close();
     assert(first.executable != hit.executable && readText(hit.buildLogPath) == original);
+    auto firstDirectory = dirName(first.executable);
     first.close();
+    assert(!exists(firstDirectory));
+    version (Windows) assert(getAttributes(source) & FILE_ATTRIBUTE_READONLY);
     options.forceRebuild = true;
     options.make = buildPath(root, "missing Make");
     try { stan.compile(source, options); assert(0, "forced build unexpectedly succeeded"); }
@@ -788,7 +798,7 @@ void main(string[] args)
     else alias cleanupRoot = root;
     scope (success) rmdirRecurse(cleanupRoot);
     auto source = buildPath(root, "Bernoulli survey.stan");
-    copy(args[1], source);
+    std.file.write(source, read(args[1]));
     auto stan = CmdStan.discover();
     checkDiagnose(stan, root);
     checkWithinChainThreads(stan, root);
