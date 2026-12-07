@@ -93,6 +93,15 @@ private SampleLayout sampleLayout(const string[string] settings, string path)
         countSetting(settings, "num_warmup", path), thin, flagSetting(settings, "save_warmup", path));
 }
 
+// Markerless CSVs use the declared counts. When CmdStan records the boundary,
+// the marker must agree with those counts before the rows can be used.
+private void checkAdaptationBoundary(ref bool seen, size_t row, size_t warmup, string path)
+{
+    enforce!CsvException(!seen, path ~ ": duplicate adaptation termination marker");
+    enforce!CsvException(row == warmup, path ~ ": adaptation termination marker disagrees with saved warmup count");
+    seen = true;
+}
+
 /// CmdStan's elapsed time in seconds for one chain. Missing phases are null.
 struct ChainTiming
 {
@@ -409,7 +418,7 @@ private ChainDraws readChain(File input, string path, ulong bytes)
     ChainDraws chain;
     size_t lineNumber, row;
     string[string] settings;
-    bool inOutput, inTiming;
+    bool inOutput, inTiming, sawBoundary;
 
     void check(bool condition, lazy string detail)
     {
@@ -428,9 +437,12 @@ private ChainDraws readChain(File input, string path, ulong bytes)
             chain.annotations ~= comment;
             if (chain.names.length)
             {
+                if (comment == "Adaptation terminated")
+                    checkAdaptationBoundary(sawBoundary, row, chain.savedWarmup, path);
                 readTiming(comment, chain.elapsed, inTiming, locale);
                 continue;
             }
+            check(comment != "Adaptation terminated", "adaptation termination marker before sample header");
             auto eq = comment.indexOf('=');
             if (eq < 0)
             {
@@ -794,7 +806,7 @@ private auto projectFittedCsv(bool forMode)(string path, string destination)
     scope (exit) freeLocale(locale);
     string[string] settings;
     size_t width, row, skipped, written, statusIndex = size_t.max;
-    bool finalOnly, allowHistory;
+    bool finalOnly, allowHistory, sawBoundary;
     Nullable!size_t expectedSamples;
     char[] finalRow;
     double code;
@@ -810,7 +822,14 @@ private auto projectFittedCsv(bool forMode)(string path, string destination)
         if (!line.length) continue;
         if (line[0] == '#')
         {
-            if (!width) readSetting(settings, line[1 .. $].strip.idup);
+            auto comment = line[1 .. $].strip;
+            if (!width)
+            {
+                if (comment == "Adaptation terminated") sawBoundary = true;
+                else readSetting(settings, comment.idup);
+            }
+            else if (comment == "Adaptation terminated" && settings.get("method", "") == "sample")
+                checkAdaptationBoundary(sawBoundary, row, skipped, path);
             continue;
         }
         if (!width)
@@ -835,6 +854,7 @@ private auto projectFittedCsv(bool forMode)(string path, string destination)
             switch (method)
             {
                 case "sample":
+                    check(!sawBoundary, "adaptation termination marker before sample header");
                     auto layout = sampleLayout(settings, path);
                     skipped = layout.savedWarmup;
                     expectedSamples = layout.saved(layout.samples);
@@ -936,6 +956,30 @@ unittest
         assert(stageFittedCsv(source, staged) == 2);
         assert(readText(staged) == header ~ retained);
     }
+    enum marker = "# Adaptation terminated\n";
+    enum warmup = "8,8\n7,7\n";
+    write(source, sample ~ header ~ warmup ~ marker ~ retained);
+    assert(readSampleCsv(source).column("b") == [1.0000000000000002, 2]);
+    assert(stageFittedCsv(source, staged) == 2 && readText(staged) == header ~ retained);
+    foreach (laterMarker; ["", marker])
+    {
+        write(source, marker ~ sample ~ header ~ warmup ~ laterMarker ~ retained);
+        assertThrown!CsvException(readSampleCsv(source));
+        assertThrown!CsvException(stageFittedCsv(source, staged));
+    }
+    // Total row counts still match when the marker moves across a draw.
+    foreach (rows; ["8,8\n" ~ marker ~ "7,7\n" ~ retained,
+                    warmup ~ "-0,1.0000000000000002\n" ~ marker ~ "1,2\n",
+                    warmup ~ marker ~ marker ~ retained])
+    {
+        write(source, sample ~ header ~ rows);
+        assertThrown!CsvException(readSampleCsv(source));
+        assertThrown!CsvException(stageFittedCsv(source, staged));
+    }
+    write(source, "# method = sample\n# thin = 2\n# save_warmup = 0\n" ~
+                  "# num_warmup = 3\n# num_samples = 3\n" ~ header ~ marker ~ retained);
+    assert(readSampleCsv(source).warmupCount == 0);
+    assert(stageFittedCsv(source, staged) == 2 && readText(staged) == header ~ retained);
     enum optimizer = "# method = optimize\n";
     enum columns = "lp__,converged__,theta\n";
     write(source, optimizer ~ columns ~ "-9,0,1\n-2,31,2\n");

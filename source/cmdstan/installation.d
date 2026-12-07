@@ -463,18 +463,28 @@ private void checkWarmupBoundary(E)(File file)
 {
     import std.conv : ConvException;
     import std.string : indexOf;
-    bool headerRead, saved, hasWarmup, fixedParam;
+    bool headerRead, saved, fixedParam;
+    size_t warmup, thin = 1, remaining;
     foreach (line; file.byLine())
     {
         // Upstream stops skipping saved warmup at a '#' in column one.
         if (headerRead)
         {
-            if (line.startsWith("#")) return;
+            if (line.startsWith("#"))
+            {
+                enforce!E(remaining == 0, file.name ~ ": comment before the end of saved warmup");
+                return;
+            }
+            auto row = line.strip;
+            if (!row.length) continue;
+            enforce!E(remaining && row[0] != '#', file.name ~ ": expected saved warmup rows followed by a comment");
+            --remaining;
             continue;
         }
         if (!line.startsWith("#"))
         {
-            if (!saved || !hasWarmup || fixedParam) return;
+            if (!saved || !warmup || fixedParam) return;
+            remaining = 1 + (warmup - 1) / thin;
             headerRead = true;
             continue;
         }
@@ -492,8 +502,13 @@ private void checkWarmupBoundary(E)(File file)
                 saved = value == "1" || value == "true";
                 break;
             case "num_warmup":
-                try { hasWarmup = value.to!ulong != 0; }
+                try { warmup = value.to!size_t; }
                 catch (ConvException) { throw new E(file.name ~ ": invalid num_warmup"); }
+                break;
+            case "thin":
+                try { thin = value.to!size_t; }
+                catch (ConvException) { throw new E(file.name ~ ": invalid thin"); }
+                enforce!E(thin > 0, file.name ~ ": thin must be positive");
                 break;
             default: break;
         }
@@ -507,10 +522,21 @@ unittest
     auto root = newDirectory(null, "summary-inputs-");
     scope (exit) removeArtifactDirectory(root);
     auto path = buildPath(root, "chain.csv");
-    enum saved = "# save_warmup = true (Default)\n# num_warmup = 10\n";
+    enum saved = "# save_warmup = true (Default)\n# num_warmup = 3\n# thin = 2\n";
     write(path, saved ~ "lp__,x\n1,2\n  # not a boundary\n");
     assertThrown!SummaryException(chainCsvInputs!SummaryException([path]));
-    write(path, saved ~ "lp__,x\n1,2\n# Adaptation terminated\n1,3\n");
+    foreach (rows; ["1,2\n# early comment\n1,2\n", "1,2\n1,2\n1,2\n"])
+    {
+        write(path, saved ~ "lp__,x\n" ~ rows ~ "# Adaptation terminated\n1,3\n");
+        assertThrown!SummaryException(chainCsvInputs!SummaryException([path]));
+        assertThrown!DiagnoseException(chainCsvInputs!DiagnoseException([path]));
+    }
+    foreach (badThin; ["0", "invalid"])
+    {
+        write(path, saved ~ "# thin = " ~ badThin ~ "\nlp__,x\n1,2\n# Adaptation terminated\n");
+        assertThrown!SummaryException(chainCsvInputs!SummaryException([path]));
+    }
+    write(path, saved ~ "lp__,x\n1,2\n\n1,2\n# Adaptation terminated\n1,3\n");
     assert(chainCsvInputs!SummaryException([path]) == [path]);
     assertThrown!SummaryException(chainCsvInputs!SummaryException([path, path]));
     enum fixture = "tests/fixtures/bernoulli-2.39.0.csv";
