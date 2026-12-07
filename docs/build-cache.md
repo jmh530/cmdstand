@@ -50,6 +50,8 @@ The internal input comparison now covers stock CmdStan 2.39.0 and 2.40.0. To che
 
 The public compile path publishes completed generations and gives each handle its own copies. Integration tests cover reuse, forced rebuild, recovery after failure, missing artifacts, and changes to nested includes and their search order.
 
+CmdStanD processes that share a temporary directory serialize Make invocations for the same physical CmdStan installation. Selecting it through a symlink or Windows junction acquires the same lock because Make can update objects shared by all models built there. The lock also covers builds with caching disabled. Cache lookup still uses the installation path recorded for the build, so a different path may require a fresh compile.
+
 A stronger guarantee that a hit is equivalent to a fresh build would require identifying the effective native inputs, including the tools, headers, objects and libraries actually used. A controlled immutable build environment is one possible way to establish that guarantee. These probes establish why a source digest and Make's freshness check alone cannot provide it.
 
 ## Repeat the investigation

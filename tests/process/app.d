@@ -167,8 +167,52 @@ private void checkPredictionDecodeFailure(string root)
     assert(readText(error.run.csv).endsWith("1\n"));
 }
 
+private void checkInstallationLock(string root)
+{
+    import cmdstan.installation : installationLockFile;
+    auto installation = buildPath(root, "installation");
+    auto aliasPath = buildPath(root, "installation-alias");
+    mkdir(installation);
+    version (Windows)
+    {
+        import std.process : Config, execute;
+        auto result = execute(["cmd.exe", "/d", "/c", "mklink", "/J", "installation-alias", "installation"],
+            null, Config.none, size_t.max, root);
+        enforce(result.status == 0, result.output);
+    }
+    else version (Posix) symlink(installation, aliasPath);
+
+    void check(string path, bool available)
+    {
+        auto child = spawnProcess([thisExePath(), "test-build-lock", path, available.to!string]);
+        enforce(wait(child) == 0, "Unexpected build lock state for " ~ path);
+    }
+    auto lock = installationLockFile(installation);
+    auto independent = installationLockFile(root);
+    auto independentName = independent.name;
+    independent.close();
+    scope (exit) remove(independentName);
+    auto lockName = lock.name;
+    scope (exit)
+    {
+        if (lock.isOpen) lock.close();
+        remove(lockName);
+    }
+    lock.lock();
+    check(aliasPath, false);
+    check(root, true);
+    lock.close();
+    check(aliasPath, true);
+}
+
 int main(string[] args)
 {
+    if (args.length == 4 && args[1] == "test-build-lock")
+    {
+        import cmdstan.installation : installationLockFile;
+        auto lock = installationLockFile(args[2]);
+        return lock.tryLock() == args[3].to!bool ? 0 : 1;
+    }
     if (stripExtension(baseName(args[0])) == "diagnose")
     {
         enforce(args.length == 3);
@@ -215,6 +259,7 @@ int main(string[] args)
     environment["STAN_NUM_THREADS"] = "3";
     mkdir(root);
     scope (success) rmdirRecurse(root);
+    checkInstallationLock(root);
     version (Posix) checkRetainedOptimizer(root);
     checkOptimizerInterruption(root);
     checkSkippedDiagnoseInput(root);

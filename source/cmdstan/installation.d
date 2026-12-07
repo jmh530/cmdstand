@@ -165,8 +165,6 @@ struct CmdStan
     +/
     CompiledModel compile(string source, CompileOptions options = CompileOptions.init) const
     {
-        import std.digest.sha : sha256Of;
-        import std.digest : toHexString;
         source = absolutePath(source);
         enforce!CompilationException(exists(source) && isFile(source) && extension(source) == ".stan",
                                      "Expected a Stan source file: " ~ source);
@@ -184,8 +182,7 @@ struct CmdStan
             // Upstream Make may update shared installation objects even for a fresh target.
             synchronized
             {
-                auto lockName = "cmdstand-build-" ~ root.sha256Of.toHexString.idup ~ ".lock";
-                auto lockFile = File(buildPath(tempDir(), lockName), "a+b");
+                auto lockFile = installationLockFile(root);
                 lockFile.lock();
                 BuildCache cache;
                 File cacheLock;
@@ -418,17 +415,24 @@ private struct FileIdentity
     ulong device, index;
 }
 
-private FileIdentity fileIdentity(File file)
+version (Windows)
 {
-    version (Windows)
+    import core.sys.windows.windef : HANDLE;
+
+    private FileIdentity handleIdentity(HANDLE handle, string path)
     {
         import core.sys.windows.winbase : BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle;
         import std.windows.syserror : wenforce;
         BY_HANDLE_FILE_INFORMATION info;
-        wenforce(GetFileInformationByHandle(file.windowsHandle, &info), file.name);
+        wenforce(GetFileInformationByHandle(handle, &info), path);
         return FileIdentity(info.dwVolumeSerialNumber,
             (cast(ulong) info.nFileIndexHigh << 32) | info.nFileIndexLow);
     }
+}
+
+private FileIdentity fileIdentity(File file)
+{
+    version (Windows) return handleIdentity(file.windowsHandle, file.name);
     else version (Posix)
     {
         import core.sys.posix.sys.stat : fstat, stat_t;
@@ -437,6 +441,35 @@ private FileIdentity fileIdentity(File file)
         errnoEnforce(fstat(file.fileno, &info) == 0, file.name);
         return FileIdentity(info.st_dev, info.st_ino);
     }
+}
+
+// Upstream Make writes shared objects in the installation regardless of which
+// path a caller used to reach it. Keep the lock itself in the shared temp dir.
+package(cmdstan) File installationLockFile(string root)
+{
+    version (Windows)
+    {
+        import core.sys.windows.windows;
+        import std.utf : toUTF16z;
+        import std.windows.syserror : wenforce;
+        auto handle = CreateFileW(root.toUTF16z, 0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, null);
+        wenforce(handle != INVALID_HANDLE_VALUE, "Opening CmdStan directory " ~ root);
+        scope (exit) CloseHandle(handle);
+        auto id = handleIdentity(handle, root);
+    }
+    else version (Posix)
+    {
+        import core.sys.posix.sys.stat : stat, stat_t;
+        import std.exception : errnoEnforce;
+        import std.string : toStringz;
+        stat_t info;
+        errnoEnforce(stat(root.toStringz, &info) == 0, "Inspecting CmdStan directory " ~ root);
+        auto id = FileIdentity(info.st_dev, info.st_ino);
+    }
+    auto name = "cmdstand-build-" ~ id.device.to!string ~ "-" ~ id.index.to!string ~ ".lock";
+    return File(buildPath(tempDir(), name), "a+b");
 }
 
 package(cmdstan) string[] chainCsvInputs(E)(const(string)[] paths, bool checkWarmup = true)
