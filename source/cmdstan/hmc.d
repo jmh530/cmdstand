@@ -24,7 +24,9 @@ struct AdaptOptions
     Nullable!double gamma, kappa, t0;
     /// Initial fast interval, first slow window and final fast interval (iterations).
     Nullable!uint initBuffer, window, termBuffer;
-    /// Retain the final NUTS metric and step size as JSON for each chain.
+    /// Save the final metric and step size as JSON for each adaptive NUTS chain.
+    /// Set SampleOptions.outputDir when using CompiledModel.sample. The file-oriented
+    /// runSample writes the files under its explicit output directory.
     bool saveMetric;
 }
 

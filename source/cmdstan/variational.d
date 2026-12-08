@@ -16,7 +16,13 @@ import std.typecons : Nullable;
 
 /// Gaussian approximation in unconstrained coordinates. Mean-field fits independent
 /// components, while full-rank fits their joint covariance.
-enum VariationalAlgorithm { meanfield, fullrank }
+enum VariationalAlgorithm
+{
+    /// Fit independent Gaussian components (default).
+    meanfield,
+    /// Fit a Gaussian with a full covariance matrix.
+    fullrank
+}
 
 /// ADVI configuration. Empty optional settings are supplied by CmdStan.
 struct VariationalOptions
@@ -42,7 +48,15 @@ struct VariationalOptions
 /// The stopping criterion reported in stdout. Unknown when only CSV is available.
 /// A limit warning takes precedence if CmdStan also reports ELBO convergence
 /// on the final iteration. Convergence refers to the ELBO stopping criterion.
-enum VariationalTermination { unknown, converged, iterationLimit }
+enum VariationalTermination
+{
+    /// No stdout log was supplied, or its contents did not identify a stopping criterion.
+    unknown,
+    /// The log reports that the ELBO convergence criterion was met.
+    converged,
+    /// The log reports that the iteration limit was reached.
+    iterationLimit
+}
 
 /// Results of one ADVI run. Both tables own their data independently of the output files.
 struct VariationalFit

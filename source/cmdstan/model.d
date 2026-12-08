@@ -189,7 +189,7 @@ final class CompiledModel
             T = Named Stan data type or JsonFile.
             I = Named initialization type, JsonFile, or an array of either.
             data = Named model data or a borrowed data file.
-            options = Sampling settings. zeroInit must be false.
+            options = Sampling settings. Leave zeroInit false and initRadius unset.
             initial = One named object or file shared by all chains, or one
                 per chain in launch order. Parameter values use Stan's
                 constrained scale. Existing files remain caller-owned.

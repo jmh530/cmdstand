@@ -1,6 +1,9 @@
 {
     "name": "cmdstand",
-    "description": "A D interface to CmdStan executables and sampling output",
+    "description": "Compile Stan models, run CmdStan inference, and analyze results in D",
+    "authors": ["CmdStanD contributors"],
+    "copyright": "Copyright (c) 2026, CmdStanD contributors",
+    "homepage": "https://github.com/jmh530/cmdstand",
     "license": "BSD-3-Clause",
     "targetType": "library",
     "subPackages": ["mir", "install"],

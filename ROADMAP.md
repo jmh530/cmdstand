@@ -33,19 +33,20 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - External DUB consumers exercised the core and optional Mir adapter on Windows and Ubuntu with LDC 1.43.0 and DMD 2.114.0. The CI consumer checks resolve path dependencies with registry access disabled, verify the standalone dependency graph, and exercise native draws, transposed Mir inputs and non-square posterior slices.
 - The [local API reference](README.md#api-reference) indexes the public core modules and documents model, draw and file lifetimes. The optional Mir reference includes a fixture-backed slice example. Generated links, member entries and examples were checked on Windows and Ubuntu.
 
+## Release candidate verification
+
+The implementation at `80c8c87` passed all 16 hosted jobs, including both CmdStan releases on all three operating systems. Fresh Windows and Ubuntu checkouts also exercised standalone dependency consumers and generated the public core and Mir references. The preparation changes cover documentation, attribution and package metadata. The merged preparation revision still needs its own checks before tagging. [Hosted run](https://github.com/jmh530/cmdstand/actions/runs/47728730540) | [Release checklist](docs/release.md)
+
+Under the Windows baseline protocol, the candidate measured 48.41 MiB/s for CSV, 93.7 microseconds for column traversal, and 42.70 MiB/s for JSON. Median peak working sets were 13.41 and 9.78 MiB for CSV and JSON respectively. A separate interleaved Ubuntu comparison of the baseline and candidate measured 74.42 and 80.26 MiB/s for CSV, 27.99 and 28.54 MiB/s for JSON, and 108 microseconds for traversal in both revisions. Concurrent compilation and host load limit timing comparisons.
+
 ## Remaining release work
 
-Each item calls for independent review and tests against the relevant CmdStan versions before it is marked complete.
-
-| Workstream | Deliverable and verification |
-| --- | --- |
-| Reliability and usability | Audit cleanup, child management, parsing and numerical semantics. Complete a focused clean-checkout review, including regeneration of the public reference. Compare performance with the baseline before changing storage or parsers. |
-| Release | Verify the consumer checks on the release revision. Review naming, license and fixture provenance, minimum compiler versions, compatibility, changelog, release notes and publishing instructions. Gate tagging, GitHub release and DUB publication on maintainer authorization. |
+Verify the merged release revision, settle the naming question and obtain publication approval. The checklist gives the tag commands, GitHub release notes, registry submission steps and post-publication consumer checks. [Publishing CmdStanD v0.1.0](docs/release.md)
 
 ## Dependencies and open decisions
 
 Method-specific CSV readers should reuse validated numerical primitives as each format is implemented. Generated quantities depends on retained input artifacts. Laplace depends on a usable optimum and compatible Jacobian convention. Each method keeps its own statistical result type.
 
-Recheck the DUB package name immediately before registration. The registry had no entry for `cmdstand` on 2026-11-29. The maintainer should confirm the proposed name with the Stan Governing Body or select an alternative before publication. [Stan naming guidance](https://discourse.mc-stan.org/t/using-the-name-stan-for-packages-derived-from-stan-cmdstan-cmdstanpy/40964)
+Recheck the DUB package name immediately before registration. The registry had no entry for `cmdstand` on 2026-12-08. The maintainer should confirm the proposed name with the Stan Governing Body or select an alternative before publication. [Stan naming guidance](https://discourse.mc-stan.org/t/using-the-name-stan-for-packages-derived-from-stan-cmdstan-cmdstanpy/40964)
 
 Evaluate selective/header-only reading, gradient and transformation utilities, additional compiler options and GDC testing after required workflows work. File-backed fits, native R-hat/ESS/MCSE, advanced OpenCL, embedded inference, plotting, toolchain installation and full CmdStanPy parity are outside v0.1.0.

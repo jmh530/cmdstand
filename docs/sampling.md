@@ -12,7 +12,7 @@ options.hmc.maxDepth = 12;
 auto fit = model.sample(data, options);
 ```
 
-`chainIds` accepts distinct IDs in launch order. The default IDs are 1 through `chains`. Per-chain initializations, inverse metric files and step sizes follow the same launch order, including when you choose nonconsecutive IDs. Use `initRadius` for random initialization in a symmetric interval on the unconstrained scale. For named initial values on the constrained scale, pass the initialization object or files as the third argument to `sample`.
+`chainIds` accepts distinct IDs in launch order. The default IDs are 1 through `chains`. Per-chain initializations, inverse metric files and step sizes follow the same launch order, including when you choose nonconsecutive IDs. Use `initRadius` for random initialization in a symmetric interval on the unconstrained scale. For named initial values on the constrained scale, pass the initialization object or files as the third argument to `sample`. [Shared and per-chain initialization examples](../README.md#choose-initial-parameter-values)
 
 ## Adaptation and metrics
 

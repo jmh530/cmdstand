@@ -12,7 +12,15 @@ import std.math : isFinite;
 import std.typecons : Nullable;
 
 /// Optimization algorithm. L-BFGS is the default.
-enum Optimizer { lbfgs, bfgs, newton }
+enum Optimizer
+{
+    /// Limited-memory BFGS (default).
+    lbfgs,
+    /// BFGS with a dense inverse-Hessian approximation.
+    bfgs,
+    /// Newton optimization using curvature at each iteration.
+    newton
+}
 
 package(cmdstan) Optimizer parseOptimizer(string value, string path)
 {

@@ -1,6 +1,20 @@
 # CmdStanD
 
-CmdStanD is an independent D interface to existing CmdStan installations. The DUB package is `cmdstand` and the import is `cmdstan`. Its core requires Phobos. Reading a saved chain or writing data works without CmdStan.
+CmdStanD is an independent D interface to CmdStan. It compiles Stan models and runs them as external processes, passing native D data and returning in-memory results. The DUB package is `cmdstand` and the import is `cmdstan`. The standalone core uses Phobos. Reading a saved chain or writing data works without CmdStan.
+
+## First run
+
+Use DUB and a D compiler. The tested versions are LDC 1.43.0 on Linux, macOS and Windows, and DMD 2.114.0 on Linux and Windows. Earlier compiler versions are unverified. To compile and run a model, configure a C++ toolchain and GNU Make for CmdStan 2.39.0 or 2.40.0. Set `CMDSTAN` to an existing installation or use the [opt-in installer](#install-cmdstan-from-a-checkout).
+
+From the CmdStanD checkout, run the included Bernoulli example. It fits the success probability for ten observations, then prints the draw count and first value of `theta` for each of two chains.
+
+```sh
+dub run --root=examples/bernoulli -- examples/bernoulli/bernoulli.stan
+```
+
+To use a checkout in your own DUB project, add `"cmdstand": {"path": "../cmdstand"}` under `dependencies` in `dub.json`, adjusting the path to the checkout. Once v0.1.0 is published in the DUB registry, use `dub add cmdstand@0.1.0` from your project. For Mir slices, use `dub add cmdstand:mir@0.1.0`. [Mir input and output](#select-a-matrix-with-mir)
+
+For a separate worked example, use the bundled CSV to [plot a scalar trace and compute a matrix determinant at each draw](#analyze-and-plot-a-chain).
 
 To fit a model from your own DUB application, inspect its chains, and use the saved draws to predict in a later session, follow the [inference walkthrough](docs/inference-workflow.md).
 
@@ -222,9 +236,9 @@ auto sharedFit = model.sample(data, options, Init(0.25));
 auto separateFit = model.sample(data, options, [Init(0.25), Init(0.75)]);
 ```
 
-Entry zero belongs to chain ID 1, even when chains run one at a time. Structs, string-keyed associative arrays, and JSON objects use the same serializer as model data. CmdStanD writes these initial values inside the run directory, which follows the usual `outputDir` retention rules.
+Entry zero initializes the first chain in launch order. With the default IDs this is chain 1. With `chainIds = [7, 3]`, it is chain 7, even when chains run one at a time. Structs, string-keyed associative arrays, and JSON objects use the same serializer as model data. CmdStanD writes these initial values inside the run directory, which follows the usual `outputDir` retention rules.
 
-For existing files, pass a `JsonFile` or an array of them to either `model.sample(data, options, initial)` or `runSample(executable, dataFile, outputParent, options, initial)`. Initialization filenames must end in lowercase `.json`. Relative file paths start at the caller's working directory, and the caller retains ownership. Omit the argument for CmdStan's default initialization, or set `zeroInit` for zero on the unconstrained scale. Combining `zeroInit` with explicit values raises `SamplingException`.
+For existing files, pass a `JsonFile` or an array of them to either `model.sample(data, options, initial)` or `runSample(executable, dataFile, outputParent, options, initial)`. Initialization filenames must end in lowercase `.json`. Relative file paths start at the caller's working directory, and the caller retains ownership. Omit the argument for CmdStan's default initialization, or set `zeroInit` for zero on the unconstrained scale. When supplying explicit initial values, leave `zeroInit` false and `initRadius` unset. Combining either setting with explicit values raises `SamplingException`.
 
 ### Inspect compiler warnings
 
@@ -278,18 +292,21 @@ The model's directory is searched first for every include, including nested ones
 
 ### Summarize saved chains
 
-Pass the chain CSVs from a single fit to the selected installation. The resulting table includes one row per parameter element and retains the tool's statistic labels.
+Set `options.outputDir` before sampling to keep the chain files. Pass the returned paths to the selected installation for a table of statistics by parameter element.
 
 ```d
 import cmdstan;
 
-auto stan = CmdStan.discover();
-auto stats = stan.summary("runs/chain-1/draws.csv", "runs/chain-2/draws.csv");
+SampleOptions options;
+options.chains = 2;
+options.outputDir = "runs";
+auto fit = model.sample(data, options);
+auto stats = stan.summary(fit.csvPaths);
 double mean = stats["theta", "Mean"];
 double rHat = stats["theta", "R_hat"];
 ```
 
-For a run retained with `SampleOptions.outputDir`, use the paths in `fit.artifacts.chains[i].csv`. Inspect `stats.rowNames` and `stats.columnNames` to discover available entries. For a matrix element, use the upstream label, for example `stats["A[1,2]", "Mean"]`. If you already have a summary CSV from `stansummary`, open it with `readSummaryCsv(path)` without a CmdStan installation.
+Inspect `stats.rowNames` and `stats.columnNames` to discover available entries. For a matrix element, use the upstream label, for example `stats["A[1,2]", "Mean"]`. If you already have a summary CSV from `stansummary`, open it with `readSummaryCsv(path)` without a CmdStan installation.
 
 ### Check sampler diagnostics
 
@@ -309,8 +326,8 @@ Pass the saved chains from one HMC fit to `diagnose` to check for divergences, m
 import cmdstan;
 import std.stdio : write;
 
-auto stan = CmdStan.discover();
-write(stan.diagnose("runs/chain-1/draws.csv", "runs/chain-2/draws.csv"));
+// Use the retained fit from the summary example above.
+write(stan.diagnose(fit.csvPaths));
 ```
 
 ## Optimize a model
@@ -400,4 +417,6 @@ To include the optional Mir adapter, run `dub build :mir --build=docs` from the 
 - An additional empty output parent argument makes the integration suite export D-decoded columns. Run `python tests/cross_interface/check.py OUTPUT_PARENT` with CmdStanPy 1.3.2 installed to compare them independently.
 - `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
 
-See [design](docs/design.md) and [roadmap](ROADMAP.md). Code is licensed under BSD-3-Clause. Stan is a registered trademark of NumFOCUS.
+CmdStanD follows semantic versioning. During 0.x development, minor releases may change public APIs. Patch releases are intended for compatible fixes. See the [changelog](CHANGELOG.md), [release checklist](docs/release.md), [design](docs/design.md) and [roadmap](ROADMAP.md).
+
+CmdStanD is licensed under [BSD-3-Clause](LICENSE). Stan is a registered trademark of NumFOCUS. [Third-party notices](docs/third-party.md)

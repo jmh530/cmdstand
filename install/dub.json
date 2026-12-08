@@ -1,6 +1,9 @@
 {
     "name": "install",
     "description": "Install a supported official CmdStan release",
+    "authors": ["CmdStanD contributors"],
+    "copyright": "Copyright (c) 2026, CmdStanD contributors",
+    "homepage": "https://github.com/jmh530/cmdstand",
     "license": "BSD-3-Clause",
     "targetType": "executable",
     "targetName": "cmdstand-install",
