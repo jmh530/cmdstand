@@ -1,6 +1,18 @@
 # CmdStanD
 
-CmdStanD is an independent D interface to existing CmdStan installations. The DUB package is `cmdstand` and the import is `cmdstan`. Its core requires Phobos. Reading a saved chain or writing data works without CmdStan.
+CmdStanD is an independent D interface to CmdStan. It compiles Stan models and runs them as external processes, passing native D data and returning in-memory results. The DUB package is `cmdstand` and the import is `cmdstan`. The standalone core uses Phobos. Reading a saved chain or writing data works without CmdStan.
+
+## First run
+
+Use DUB and a D compiler. The tested versions are LDC 1.43.0 on Linux, macOS and Windows, and DMD 2.114.0 on Linux and Windows. Earlier compiler versions are unverified. To compile and run a model, configure a C++ toolchain and GNU Make for CmdStan 2.39.0 or 2.40.0. Set `CMDSTAN` to an existing installation or use the [opt-in installer](#install-cmdstan-from-a-checkout).
+
+From the CmdStanD checkout, run the included Bernoulli example. It fits the success probability for ten observations, then prints the draw count and first value of `theta` for each of two chains.
+
+```sh
+dub run --root=examples/bernoulli -- examples/bernoulli/bernoulli.stan
+```
+
+To use a checkout in your own DUB project, add `"cmdstand": {"path": "../cmdstand"}` under `dependencies` in `dub.json`, adjusting the path to the checkout. Once v0.1.0 is published in the DUB registry, use `dub add cmdstand@0.1.0` from your project. For Mir slices, use `dub add cmdstand:mir@0.1.0`. [Mir input and output](#select-a-matrix-with-mir)
 
 To fit a model from your own DUB application, inspect its chains, and use the saved draws to predict in a later session, follow the [inference walkthrough](docs/inference-workflow.md).
 
@@ -400,4 +412,6 @@ To include the optional Mir adapter, run `dub build :mir --build=docs` from the 
 - An additional empty output parent argument makes the integration suite export D-decoded columns. Run `python tests/cross_interface/check.py OUTPUT_PARENT` with CmdStanPy 1.3.2 installed to compare them independently.
 - `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
 
-See [design](docs/design.md) and [roadmap](ROADMAP.md). Code is licensed under BSD-3-Clause. Stan is a registered trademark of NumFOCUS.
+CmdStanD follows semantic versioning. During 0.x development, minor releases may change public APIs. Patch releases are intended for compatible fixes. See the [changelog](CHANGELOG.md), [release checklist](docs/release.md), [design](docs/design.md) and [roadmap](ROADMAP.md).
+
+CmdStanD is licensed under [BSD-3-Clause](LICENSE). Stan is a registered trademark of NumFOCUS. [Third-party notices](docs/third-party.md)

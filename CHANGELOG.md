@@ -1,0 +1,14 @@
+# Changelog
+
+## v0.1.0
+
+CmdStanD brings CmdStan model compilation, inference and posterior analysis to D. The core uses Phobos and runs unmodified CmdStan executables. Python, R and Julia are unnecessary at runtime.
+
+- Discover an existing CmdStan installation or explicitly install a supported official release with the checksum-verifying DUB installer. Check model syntax, inspect model metadata, compile with includes, save an executable or reuse a cached build.
+- Supply observations and initial values using native D types or existing JSON files. Tune HMC or request fixed-parameter sampling. Run chains in parallel with progress callbacks, cancellation and timeouts.
+- Inspect warmup and sampling draws separately. Read a scalar trace, index a dense multidimensional variable or traverse its values for each saved draw. Reopen retained chain CSVs across sessions for analysis or standalone generated quantities.
+- Inspect per-chain HMC diagnostics, including divergences, tree-depth hits and E-BFMI. Obtain posterior summaries and convergence checks through the installed CmdStan tools.
+- Optimize with Newton, BFGS or L-BFGS. Run mean-field or full-rank ADVI, single- or multi-path Pathfinder, or a standalone Laplace approximation from a fitted mode. Each method returns results specific to that calculation.
+- Select the optional `cmdstand:mir` subpackage to stream strided or transposed input slices and access posterior variables through read-only ndslice views.
+
+The tested CmdStan versions are 2.39.0 and 2.40.0. Compiler coverage includes LDC 1.43.0 on Linux, macOS and Windows and DMD 2.114.0 on Linux and Windows. Draws are stored in memory. Complex and tuple outputs are accessible by exact CSV column label. Zero-length dimensions produce no CSV columns from which to recover their shape.
