@@ -14,7 +14,8 @@ import std.process : Config, spawnProcess, wait;
 import std.stdio : File, stdin;
 import std.typecons : Nullable;
 
-/// A completed invocation. Retained directories and their files belong to the caller.
+/// Command and artifact paths for one invocation. The onStart callback receives these
+/// paths while the child is running. Retained directories and files belong to the caller.
 struct MethodRun
 {
     /// Absolute paths to the run directory, primary result CSV, stdout and stderr logs.
@@ -31,7 +32,7 @@ class InferenceException : Exception
     mixin basicExceptionCtors;
 }
 
-/// Settings shared by optimization and approximate inference.
+/// Execution settings used by optimization, generated quantities and approximate inference.
 struct InferenceOptions
 {
     /// Parent for retained output. Empty selects a temporary directory.
@@ -44,8 +45,9 @@ struct InferenceOptions
     Nullable!double initRadius;
     /// Significant digits in CSV output, from -1 to 18.
     int sigFigs = 17;
-    /// Interval for periodic BFGS and L-BFGS log updates. Zero disables those
-    /// updates. Newton logs each iteration independently of this setting.
+    /// CmdStan output refresh interval. Zero (default) suppresses periodic updates
+    /// for methods that honor refresh, including L-BFGS, BFGS, Pathfinder and Laplace.
+    /// Newton reports each iteration. ADVI uses VariationalOptions.evalElbo for its ELBO interval.
     int refresh;
     /// Positive per-process Stan thread limit. Values above one require a threaded model.
     int threads = 1;

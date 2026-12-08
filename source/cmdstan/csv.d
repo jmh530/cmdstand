@@ -318,8 +318,9 @@ private size_t readIndex(ref string suffix) @safe
 /++ Params:
         path = Path to one CmdStan sample-method CSV with configuration comments.
     Returns: An owned chain, including exact raw columns and saved warmup.
+        Indexed columns are checked for a dense shape when selecting a variable view.
     Throws: CsvException for missing configuration, invalid numbers, inconsistent
-        dimensions or truncated draws. File errors propagate from Phobos.
+        row widths or incorrect draw counts. File errors propagate from Phobos.
 +/
 ChainDraws readSampleCsv(string path)
 {

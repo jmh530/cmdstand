@@ -68,7 +68,8 @@ unittest
 /++ Params:
         Sink = Character output range.
         T = Struct with named fields, string-keyed associative array, or JSONValue object.
-        sink = Destination for the JSON characters.
+        sink = Destination for the JSON characters. If writing or validation fails,
+            the sink may already contain an incomplete JSON object.
         data = Named values. Native arrays and `asStanArray` fields must be rectangular.
     Returns: Writes a single JSON object to sink.
     Throws: StanDataException for unsupported JSON values, ragged arrays or

@@ -122,7 +122,7 @@ private GeneratedQuantitiesRun executeGenerated(T)(string executable, auto ref c
             supply approximate draws following the location row, and plain numeric
             CSVs supply all rows.
         outputDir = Parent directory for the caller-owned run, including staged fitted rows.
-        options = Execution settings and first RNG stream ID. outputDir overrides run.outputDir.
+        options = Execution settings and first CmdStan ID. outputDir overrides run.outputDir.
     Returns: Commands, logs and one generated CSV per input in the supplied order.
         The caller owns the run directory, including the private fitted CSV for each input.
     Throws: Exception on malformed inputs, invalid options, process or file errors.
