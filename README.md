@@ -24,4 +24,4 @@ CmdStanD tests LDC 1.43.0 on Linux, macOS and Windows, and DMD 2.114.0 on Linux 
 
 CmdStanD follows semantic versioning. During 0.x development, minor releases may change public APIs. Patch releases are intended for compatible fixes. [Changelog](CHANGELOG.md)
 
-CmdStanD is an independent project licensed under [BSD-3-Clause](LICENSE). Stan is a registered trademark of NumFOCUS. [Third-party notices](docs/third-party.md)
+CmdStanD is an independent project. Codex generated the implementation under the direction of maintainer [John Michael Hall](https://github.com/jmh530). Contributors license their original contributions under [BSD-3-Clause](LICENSE) to the extent they hold copyright in them. Stan is a registered trademark of NumFOCUS. [Third-party notices](docs/third-party.md)
