@@ -149,7 +149,9 @@ def main():
     parser.add_argument("compiler")
     parser.add_argument("output", type=Path)
     parser.add_argument("--trials", type=int, default=5)
-    parser.add_argument("--quick", action="store_true", help="4 x 2000 x 100 only")
+    shapes = parser.add_mutually_exclusive_group()
+    shapes.add_argument("--quick", action="store_true", help="4 x 2000 x 100 only")
+    shapes.add_argument("--representative", action="store_true", help="100 and 10000 columns")
     parser.add_argument("--mir-source", type=Path, action="append", default=[],
                         help="optional dependency source root for existing Mir adapter timing")
     args = parser.parse_args()
@@ -186,7 +188,12 @@ def main():
                        for k in ["matrixAffine","mirSelect"] if k in stats):
                     raise ValueError("structured coordinate mismatch")
         rng = random.Random(481)
-        for shape in ([(4, 2000, 100)] if args.quick else [*SHAPES, (4, 64, 20000)]):
+        shapes = [*SHAPES, (4, 64, 20000)]
+        if args.quick or args.representative:
+            shapes = [(4, 2000, 100)]
+        if args.representative:
+            shapes.append((4, 2000, 10000))
+        for shape in shapes:
             paths = fixture(directory, *shape) if shape[2] <= 1000 or shape[1] == 64 else []
             expected = {}
             for trial in range(args.trials):
