@@ -4,7 +4,7 @@ Suppose a survey recorded two successes in ten trials. Fit the success probabili
 
 ## Set up a DUB application
 
-Set up a D compiler, DUB and a built CmdStan installation. Set `CMDSTAN` to the installation root if CmdStanD cannot discover it. The project tests CmdStan 2.39.0 and 2.40.0. [CmdStanD setup](../README.md#set-up-cmdstan-and-sample)
+Set up a D compiler, DUB and a built CmdStan installation. Set `CMDSTAN` to the installation root if CmdStanD cannot discover it. The project tests CmdStan 2.39.0 and 2.40.0. [CmdStanD setup](getting-started.md)
 
 Create a directory named `survey` next to the `cmdstand` checkout. In `survey`, save this as `dub.json`. The path dependency selects the standalone core from the checkout.
 
@@ -71,7 +71,7 @@ void main(string[] args)
 dub run -- fit
 ```
 
-The fields of `Survey` match the data declarations in the [Bernoulli model](../examples/bernoulli/bernoulli.stan). Each trace returned by `series()` is a read-only view of one chain's retained draws. The program prints a mean and a divergence count per chain. For a fuller assessment, inspect tree depth, energy, R-hat and effective sample size as well. [CmdStanD summaries and diagnostics](../README.md#summarize-saved-chains) · [Interpreting CmdStan diagnostics](https://mc-stan.org/docs/cmdstan-guide/diagnose_utility.html)
+The fields of `Survey` match the data declarations in the [Bernoulli model](../examples/bernoulli/bernoulli.stan). Each trace returned by `series()` is a read-only view of one chain's retained draws. The program prints a mean and a divergence count per chain. For a fuller assessment, inspect tree depth, energy, R-hat and effective sample size as well. [CmdStanD summaries and diagnostics](sampling.md#summarize-saved-chains) · [Interpreting CmdStan diagnostics](https://mc-stan.org/docs/cmdstan-guide/diagnose_utility.html)
 
 The last two paths identify this fit's chain CSVs. Keep both files. Setting `outputDir` before sampling makes the run directory yours to keep or remove. With the default transient output, you can still analyze the in-memory draws, but successful sampling cleans up the CSVs that standalone generated quantities needs.
 
@@ -87,4 +87,4 @@ dub run -- predict "first-chain-path" "second-chain-path"
 
 As a check, the predictive mean should be around five successes per twenty trials for these data. The model has a uniform prior on `theta`. Two successes and eight failures give a posterior mean of 3/12, so the expected count is 20 × 3/12. The printed means vary with the sampled draws.
 
-For a matrix trace or a calculation at every draw, see the [native draws example](../README.md#analyze-and-plot-a-chain) and the [optional Mir slice example](../README.md#select-a-matrix-with-mir). For optimization and approximate inference, the [inference methods example](../examples/inference-methods/app.d) shows the D result types in use. The [CmdStan User’s Guide](https://mc-stan.org/docs/cmdstan-guide/) describes the algorithms and their options.
+For a matrix trace or a calculation at every draw, see the [native draws example](draws.md#analyze-and-plot-a-chain) and the [optional Mir slice example](draws.md#select-a-matrix-with-mir). For optimization and approximate inference, the [inference methods example](../examples/inference-methods/app.d) shows the D result types in use. The [CmdStan User’s Guide](https://mc-stan.org/docs/cmdstan-guide/) describes the algorithms and their options.
