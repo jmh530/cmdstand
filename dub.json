@@ -1,7 +1,7 @@
 {
     "name": "cmdstand",
     "description": "Compile Stan models, run CmdStan inference, and analyze results in D",
-    "authors": ["CmdStanD contributors"],
+    "authors": ["John Michael Hall (maintainer)"],
     "copyright": "Copyright (c) 2026, CmdStanD contributors",
     "homepage": "https://github.com/jmh530/cmdstand",
     "license": "BSD-3-Clause",
