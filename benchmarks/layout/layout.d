@@ -159,7 +159,7 @@ void normalize(Ranked[] pairs, const(double)[] scores, double[] outValues)
     }
 }
 
-void convergence(Plane[] planes, size_t n)
+void convergence(Plane[] planes, size_t n, bool checkScores = false)
 {
     import std.algorithm : max;
     import std.math : fabs;
@@ -172,15 +172,22 @@ void convergence(Plane[] planes, size_t n)
             foreach (d; 0 .. n) values[c*n+d] = plane.at(d,0);
         return splitRhat(values,n/2);
     });
+    double bulk, folded;
     timed("rankFoldRhat", () {
         foreach (i, ref pair; pairs) pair = Ranked(values[i],i);
         normalize(pairs,scores,values);
-        auto bulk = splitRhat(values,n/2);
+        bulk = splitRhat(values,n/2);
         auto median = (pairs[(size-1)/2].x + pairs[size/2].x)/2;
         foreach (ref pair; pairs) pair.x = fabs(pair.x-median);
         normalize(pairs,scores,values);
-        return max(bulk,splitRhat(values,n/2));
+        folded = splitRhat(values,n/2);
+        return max(bulk,folded);
     });
+    if (checkScores)
+    {
+        writefln("bulkRef,0,%.17g", bulk);
+        writefln("foldedRef,0,%.17g", folded);
+    }
 }
 
 // Bounded-lag workload for ESS preprocessing. The result is a checksum of
@@ -385,6 +392,54 @@ void viewTimings(Order order, string[] paths)
     }
 }
 
+// Verify the physical phase independently of Plane.at, including chain ownership.
+void verifyPhase(Order order, Plane[] planes, size_t draws, size_t columns,
+                 size_t c, size_t p, const(double)[] expected)
+{
+    import core.memory : GC;
+    auto plane = planes[c];
+    enforce(expected.length == draws);
+    if (!draws) return;
+    if (order == Order.separate)
+    {
+        enforce(plane.data.length == draws * columns);
+        if (p == 0)
+            foreach (previous; planes[0 .. c])
+                enforce(GC.addrOf(previous.data.ptr) != GC.addrOf(plane.data.ptr));
+    }
+    else
+    {
+        enforce(plane.packedOwner is planes[0].packedOwner);
+        enforce(plane.packedOwner.length == planes.length * draws * columns);
+    }
+    foreach (d,x; expected)
+    {
+        double stored;
+        final switch (order)
+        {
+            case Order.separate: stored = plane.data[p*draws+d]; break;
+            case Order.parameter: stored = plane.packedOwner[(p*planes.length+c)*draws+d]; break;
+            case Order.chain: stored = plane.packedOwner[(c*columns+p)*draws+d]; break;
+            case Order.draw: stored = plane.packedOwner[(c*draws+d)*columns+p]; break;
+        }
+        enforce(x is stored && x is plane.at(d,p), "incorrect physical or logical coordinate");
+    }
+}
+
+void verifySink(bool selected)(ref Sink!selected sink, string[] paths)
+{
+    foreach (c,path; paths)
+    {
+        auto chain = readSampleCsv(path);
+        auto width = selected ? 1 : chain.columnNames.length;
+        foreach (p,name; chain.columnNames[0 .. width])
+        {
+            verifyPhase(sink.order,sink.post,sink.n,width,c,p,chain.column(name));
+            verifyPhase(sink.order,sink.warm,sink.w,width,c,p,chain.warmupColumn(name));
+        }
+    }
+}
+
 void main(string[] args)
 {
     enforce(args.length >= 4, "ORDER csv|verify PATH... or ORDER memory C N P");
@@ -411,7 +466,16 @@ void main(string[] args)
         viewTimings(order,args[3 .. $]);
         return;
     }
-    if (args[2] == "convert")
+    if (args[2] == "rankCheck")
+    {
+        auto planes = allocate(order,4,64,1);
+        foreach (c,plane; planes)
+            foreach (d; 0 .. 64)
+                plane.at(d,0) = (1.0+c)*(cast(int)(d%7)-3);
+        convergence(planes,64,true);
+        return;
+    }
+    if (args[2] == "convert" || args[2] == "verifyConvert")
     {
         // Time the production chain reader plus allocation and phase copies.
         Sink!() sink;
@@ -436,9 +500,10 @@ void main(string[] args)
             return sink.n ? sink.post[0].at(0,0) : 0.0;
         });
         writefln("productionRead,%d,0", readNs);
+        if (args[2] == "verifyConvert") verifySink(sink,args[3 .. $]);
         return;
     }
-    if (args[2] == "select")
+    if (args[2] == "select" || args[2] == "verifySelect")
     {
         Sink!true sink;
         sink.chains = args.length-3;
@@ -447,6 +512,7 @@ void main(string[] args)
             importExperiment(args[3 .. $], sink);
             return sink.n ? sink.post[0].at(0,0) : 0.0;
         });
+        if (args[2] == "verifySelect") verifySink(sink,args[3 .. $]);
         return;
     }
     if (args[2] != "memory" && args[2] != "essWork")
@@ -461,16 +527,7 @@ void main(string[] args)
         });
         writefln("alloc,%d,0", sink.allocNs);
         writefln("assembly,%d,0", sink.assemblyNs);
-        if (args[2] == "verify")
-            foreach (c, path; args[3 .. $])
-            {
-                auto refChain = readSampleCsv(path);
-                foreach (p, name; refChain.columnNames)
-                {
-                    foreach (d,x; refChain.column(name)) enforce(x is sink.post[c].at(d,p));
-                    foreach (d,x; refChain.warmupColumn(name)) enforce(x is sink.warm[c].at(d,p));
-                }
-            }
+        if (args[2] == "verify") verifySink(sink,args[3 .. $]);
         return;
     }
     enforce(args.length == 6);

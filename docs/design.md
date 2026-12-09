@@ -36,6 +36,8 @@ A slot under the caller's cache directory is keyed by the absolute installation 
 
 ## Chain and file ownership
 
+The [posterior draw layout investigation](draw-layout-investigation.md) compares independent chain storage with three packed alternatives and measures the cost of converting an existing fit.
+
 A fresh directory per run and per-chain working directories isolate auxiliary outputs. Each child receives an argv vector, numeric chain ID, and shared seed. Log files avoid pipe backpressure. Cancellation stops and reaps direct model children. Compiler process-tree cancellation is future work. A failed run is retained, and the exception includes its location. Callers own existing input files and retained outputs.
 
 `parallelChains` limits the number of simultaneous chain processes. Each child receives its own `STAN_NUM_THREADS` value from `threadsPerChain`, which defaults to one. For a larger count the runner also passes `num_threads` explicitly so an executable built without thread support reports an argument error. Thread counts are positive and fit in a CmdStan integer. The parent environment is unchanged.

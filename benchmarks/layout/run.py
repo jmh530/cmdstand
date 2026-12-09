@@ -115,10 +115,20 @@ def verify(directory, exe):
         if not (isclose(stats["rankFoldRhat"], reference, rel_tol=1e-12)
                 and isclose(stats["splitRhat"], split_rhat(x), rel_tol=1e-12)):
             raise ValueError("split-chain reference mismatch")
+        tied = [(1+chain)*(d%7-3) for chain in range(c) for d in range(n)]
+        bulk = split_rhat(ranked(tied))
+        folded = split_rhat(ranked([abs(v-median(tied)) for v in tied]))
+        output = subprocess.check_output([exe, order, "rankCheck", "fixture"], text=True)
+        stats = {name: float(val) for name, _, val in csv.reader(output.splitlines())}
+        if not (folded > bulk and isclose(stats["foldedRef"], folded, rel_tol=1e-12)
+                and isclose(stats["bulkRef"], bulk, rel_tol=1e-12)
+                and isclose(stats["rankFoldRhat"], folded, rel_tol=1e-12)):
+            raise ValueError("folded-dominant tied reference mismatch")
     paths = fixture(directory, 3, 7, 6)
     for order in ORDERS:
-        subprocess.run([exe, order, "verify", *reversed(paths)], check=True,
-                       stdout=subprocess.DEVNULL)
+        for mode in ["verify", "verifyConvert", "verifySelect"]:
+            subprocess.run([exe, order, mode, *reversed(paths)], check=True,
+                           stdout=subprocess.DEVNULL)
     bad = directory / "bad.csv"
     original = Path(paths[1]).read_text()
     for replacement, mode, message in [
