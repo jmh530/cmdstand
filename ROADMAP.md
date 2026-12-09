@@ -31,7 +31,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 - The CSV reliability review covered saved warmup boundaries in sampling imports, generated quantities, summaries and diagnostics, and native multi-chain IDs for relative output paths with repeated basenames.
 - The [inference walkthrough](docs/inference-workflow.md) follows a standalone core DUB application from fitting through prediction in a second session. Its example ran on Windows with LDC 1.43.0 against CmdStan 2.39.0 and 2.40.0 using the retained chain files.
 - External DUB consumers exercised the core and optional Mir adapter on Windows and Ubuntu with LDC 1.43.0 and DMD 2.114.0. The CI consumer checks resolve path dependencies with registry access disabled, verify the standalone dependency graph, and exercise native draws, transposed Mir inputs and non-square posterior slices.
-- The [local API reference](README.md#api-reference) indexes the public core modules and documents model, draw and file lifetimes. The optional Mir reference includes a fixture-backed slice example. Generated links, member entries and examples were checked on Windows and Ubuntu.
+- The [local API reference](docs/manual.md#api-reference) indexes the public core modules and documents model, draw and file lifetimes. The optional Mir reference includes a fixture-backed slice example. Generated links, member entries and examples were checked on Windows and Ubuntu.
 
 ## Release candidate verification
 

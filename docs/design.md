@@ -105,3 +105,12 @@ The primary CSV contains draws from one path, all successful paths pooled togeth
 ## Standalone Laplace
 
 CmdStan accepts modes on the constrained scale and builds the Gaussian in unconstrained coordinates. A mode taken from an optimizer carries its Jacobian setting into the approximation. Both supported CmdStan releases consume the first numeric row of an optimizer CSV, so CmdStanD stages a mode containing only the final estimate before launching Laplace. The same handoff works with an in-memory optimizer result after its temporary files have been removed. [Mode handling and result semantics](laplace.md)
+
+## Development checks
+
+- `dub test` runs fixture, discovery, and data tests.
+- `dub test :mir` runs the optional ndslice adapter tests from the repository root.
+- `dub run --root=tests/process` exercises subprocess scheduling and cleanup without CmdStan.
+- With `CMDSTAN` set, run `dub run --root=tests/integration -- examples/bernoulli/bernoulli.stan` from the repository root.
+- An additional empty output parent argument makes the integration suite export D-decoded columns. Run `python tests/cross_interface/check.py OUTPUT_PARENT` with CmdStanPy 1.3.2 installed to compare them independently.
+- `dub run --root=benchmarks --build=release -- CHAIN.csv COLUMN` reports parser throughput and column traversal time. Use `--json ROWS` as the benchmark arguments to time typed matrix serialization. Measure peak RSS externally and record input dimensions and compiler alongside results.
