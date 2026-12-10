@@ -7,6 +7,8 @@ import random
 from statistics import NormalDist, variance, mean
 import subprocess
 import tempfile
+import tarfile
+from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDERS = ["separate", "parameter", "chain", "draw"]
@@ -17,7 +19,18 @@ SHAPES = [(1, 1000, 10), (4, 1000, 10), (4, 2000, 100),
 def build(directory, compiler, mir_sources):
     # Compile the real reader plus a private test instantiation in a temporary
     # source tree. Fail on drift instead of benchmarking a stale parser fork.
-    orig = (ROOT / "source/cmdstan/csv.d").read_text()
+    # Keep the production baseline used in the published measurements reproducible
+    # after changes to CmdStanD's importer and public views.
+    baseline = "18d526300a4837bf72385c740a3f279c39c8a27a"
+    tree = directory / "baseline"
+    archive = subprocess.check_output(["git", "archive", baseline, "source", "mir/source"], cwd=ROOT)
+    with tarfile.open(fileobj=BytesIO(archive)) as files:
+        for entry in files:
+            if entry.isfile():
+                target = tree / entry.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(files.extractfile(entry).read())
+    orig = (tree / "source/cmdstan/csv.d").read_text()
     body = orig[orig.index("private ChainDraws readChain("):orig.index("// Preserve unrelated annotations")]
     edits = {
         "private ChainDraws readChain(File input, string path, ulong bytes)":
@@ -52,7 +65,7 @@ double decimalProbe(string[] fields, size_t repeats) {
 }
 """)
     # Reuse the fit importer's model, ID, seed, path and schema validation.
-    sampling = (ROOT / "source/cmdstan/sampling.d").read_text()
+    sampling = (tree / "source/cmdstan/sampling.d").read_text()
     signature = "SampleFit readSampleFit(const(string)[] csvPaths...)"
     start = sampling.index(signature)
     end = sampling.index("\n}\n", start) + 2
@@ -67,10 +80,10 @@ double decimalProbe(string[] fields, size_t repeats) {
         raise ValueError("Unexpected fit importer revision")
     (package / "sampling.d").write_text(sampling + "\n" + assembly.replace("return fit;", "return;"))
     exe = directory / ("layout.exe" if os.name == "nt" else "layout")
-    mir_flags = (["-d-version=BenchMir", "-I" + str(ROOT / "mir/source")]
+    mir_flags = (["-d-version=BenchMir", "-I" + str(tree / "mir/source")]
                  + ["-I" + str(p.resolve()) for p in mir_sources]) if mir_sources else []
     subprocess.run([compiler, "-O3", "-release", "-boundscheck=on", *mir_flags,
-                    "-i", "-I" + str(directory), "-I" + str(ROOT / "source"),
+                    "-i", "-I" + str(directory), "-I" + str(tree / "source"),
                     "-of=" + str(exe), str(ROOT / "benchmarks/layout/layout.d"), str(source),
                     str(package / "sampling.d")],
                    cwd=directory, check=True)

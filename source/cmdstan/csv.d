@@ -26,8 +26,19 @@ struct DrawView
     @property const(size_t)[] shape() const @safe pure nothrow { return extents; }
     /// Returns: Distance in doubles between consecutive elements on each axis.
     @property const(size_t)[] strides() const @safe pure nothrow { return steps; }
-    /// Returns: Flat variable storage in CSV column order, with iterations contiguous.
-    @property const(double)[] data() const @safe pure nothrow { return buffer; }
+    /// Returns: Read-only backing span, including any gaps between columns.
+    @property const(double)[] storage() const @safe pure nothrow { return buffer; }
+
+    /++ Returns: Dense variable data in CSV column order.
+        Throws: CsvException if other chains occur between this view's columns.
+    +/
+    @property const(double)[] data() const @safe
+    {
+        size_t cells = 1;
+        foreach (extent; extents) cells *= extent;
+        enforce!CsvException(!extents.length || cells == buffer.length, "Variable is strided");
+        return buffer;
+    }
 
     /++ Params:
             coordinates = Zero-based variable indices, excluding the iteration axis.
@@ -122,12 +133,38 @@ struct ChainMetadata
     Nullable!uint maxDepth;
 }
 
-/// Owned draws for one chain. Phase buffers store each column contiguously.
+/// Draws for one chain. A fit shares packed phase buffers across chain descriptors.
 struct ChainDraws
 {
     private string[] names;
     private size_t[string] indices;
     private double[] posterior, warmup;
+    private size_t chainIndex, chains = 1;
+
+    package(cmdstan) void reserve(size_t totalChains)
+    {
+        enforce!CsvException(totalChains &&
+            savedSamples <= size_t.max / double.sizeof / names.length / totalChains &&
+            savedWarmup <= size_t.max / double.sizeof / names.length / totalChains,
+            "Packed draw buffer too large");
+        chains = totalChains;
+        posterior.length = savedSamples * names.length * chains;
+        warmup.length = savedWarmup * names.length * chains;
+    }
+
+    package(cmdstan) void share(ref ChainDraws first, size_t ordinal)
+    {
+        chains = first.chains;
+        chainIndex = ordinal;
+        posterior = first.posterior;
+        warmup = first.warmup;
+    }
+
+    package(cmdstan) DrawView pooledVariable(string name, bool warming) const @safe
+    {
+        return denseView(names, name, warming ? warmup : posterior,
+                         chains * (warming ? savedWarmup : savedSamples));
+    }
     private string[] annotations;
     private size_t savedSamples, savedWarmup;
     private Nullable!uint maxDepth;
@@ -240,14 +277,20 @@ struct ChainDraws
 
     private DrawView view(string name, const(double)[] buffer, size_t count) const @safe
     {
-        return denseView(names, name, buffer, count);
+        auto pooled = denseView(names, name, buffer, count * chains);
+        if (chains == 1) return pooled;
+        auto shape = pooled.extents.dup;
+        shape[0] = count;
+        const offset = chainIndex * count;
+        return DrawView(shape, pooled.steps, pooled.buffer[offset .. $ - (chains - chainIndex - 1) * count]);
     }
 
     private const(double)[] values(string name, const(double)[] buffer, size_t count) const @safe
     {
         auto index = name in indices;
         enforce!CsvException(index !is null, "Unknown CmdStan column " ~ name);
-        return buffer[*index * count .. (*index + 1) * count];
+        const offset = (*index * chains + chainIndex) * count;
+        return buffer[offset .. offset + count];
     }
 }
 
@@ -411,7 +454,8 @@ unittest
     assertThrown!CsvException(fixture(config.replace("num_samples = 1", "num_samples = 9999999999") ~ "a\n1"));
 }
 
-private ChainDraws readChain(File input, string path, ulong bytes)
+package(cmdstan) ChainDraws readChain(File input, string path, ulong bytes,
+                                     scope void delegate(ref ChainDraws) prepare = null)
 {
     auto locale = numericLocale();
     enforce!CsvException(locale !is null, "Could not create C numeric locale");
@@ -498,8 +542,8 @@ private ChainDraws readChain(File input, string path, ulong bytes)
                   "declared draws exceed file size");
             check(chain.savedSamples <= size_t.max / double.sizeof / width &&
                   chain.savedWarmup <= size_t.max / double.sizeof / width, "draw buffer too large");
-            chain.posterior.length = chain.savedSamples * width;
-            chain.warmup.length = chain.savedWarmup * width;
+            if (prepare is null) chain.reserve(1);
+            else prepare(chain);
             continue;
         }
         bool warming = row < chain.savedWarmup;
@@ -521,7 +565,7 @@ private ChainDraws readChain(File input, string path, ulong bytes)
             {
                 throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid value for " ~ chain.names[col]);
             }
-            target[col++ * count + index] = value;
+            target[(col++ * chain.chains + chain.chainIndex) * count + index] = value;
         }
         check(col == chain.names.length, "missing column");
         ++row;
