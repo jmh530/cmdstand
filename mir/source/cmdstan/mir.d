@@ -146,6 +146,13 @@ unittest
     assert(matrices[1, 1, 2] == 123 && matrices[3, 1, 2] == 456);
     static assert(!__traits(compiles, matrices[3, 1, 2] = 0));
     auto cursor = m.byChain[1];
+    auto head = m.byChain[0];
+    head.popBack();
+    assert(head.storage is m.storage[0 .. 21]); // Last coefficient starts at 5 * 4.
+    assert(&head.asSlice[0, 1, 2] == &head.storage[$ - 1]);
+    assert(&head.front.asSlice[1, 2] == &head.storage[$ - 1]);
+    head.popFront();
+    assert(head.asSlice.shape == [0, 2, 3]);
     cursor.popFront();
     assert(cursor.asSlice.shape == [1, 2, 3]);
     assert(&cursor.asSlice[0, 1, 2] == &fit.chain(1).column("m.2.3")[1]);

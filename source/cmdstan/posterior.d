@@ -79,10 +79,19 @@ struct DrawRange(int rank = -1)
     }
     /// Returns: Strides of the draw and variable axes, in doubles.
     @property auto strides() const @safe { return pooled.strides; }
-    /// Returns: Backing span starting at the first remaining draw, including gaps.
+    private const(double)[] spanFor(size_t start, size_t length) const @safe
+    {
+        if (!length) return null;
+        // The last coefficient starts one full trace before the end of storage.
+        auto lastTrace = pooled.storage.length - pooled.shape[0];
+        return pooled.storage[start .. lastTrace + start + length];
+    }
+
+    /// Returns: Span from the first to the last reachable coefficient, including
+    /// intervening gaps. An empty range has empty storage.
     @property const(double)[] storage() const @safe
     {
-        return count ? pooled.storage[first .. $] : null;
+        return spanFor(first, count);
     }
 
     /++ Params:
@@ -94,7 +103,7 @@ struct DrawRange(int rank = -1)
     {
         enforce!CsvException(index < count, "Draw index out of bounds");
         return DrawValue!rank(pooled.shape[1 .. $], pooled.strides[1 .. $],
-                              pooled.storage[first + index .. $]);
+                              spanFor(first + index, 1));
     }
 
     /// Returns: The first draw of a nonempty range.
@@ -227,6 +236,30 @@ unittest
     assertThrown!CsvException(fit.variable!1("m"));
     assertThrown!CsvException(m.element(0, 3));
     assertThrown!CsvException(m.at(1, 0));
+}
+
+unittest
+{
+    import cmdstan.sampling : readSampleFit;
+
+    auto fit = readSampleFit("tests/fixtures/matrix.csv");
+    auto m = fit.variable!2("m");
+    auto draws = m.draws;
+    assert(draws.storage is m.storage);
+    assert(draws.front.storage is m.storage[0 .. 11]);
+    assert(draws.back.storage is m.storage[1 .. 12]);
+
+    auto tail = draws.save;
+    tail.popFront();
+    assert(tail.storage is draws.back.storage);
+    draws.popBack();
+    assert(draws.storage is m.storage[0 .. 11]);
+    assert(draws.storage[$ - 1] == draws.front[1, 2]);
+    draws.popFront();
+    assert(draws.empty && !draws.storage.length);
+
+    auto scalar = fit.variable("lp__");
+    assert(scalar.at(0).storage is scalar.storage[0 .. 1]);
 }
 
 /++ Params:
