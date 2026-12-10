@@ -9,6 +9,74 @@ import std.exception : enforce;
 /// Select retained sampling draws (the default) or saved warmup draws.
 enum DrawPhase { sampling, warmup }
 
+/// A named scalar coefficient borrowed from one phase of a sampling fit.
+struct FitColumn
+{
+    private string label;
+    private const(double)[] trace;
+    private size_t chains;
+
+    /// Returns: Exact CmdStan CSV label.
+    @property string name() const @safe { return label; }
+    /// Returns: Read-only pooled values, with iterations contiguous within each chain.
+    @property const(double)[] draws() const @safe { return trace; }
+
+    /// Returns: Read-only traces in fit order, including one empty trace per
+    /// chain when the phase has no saved iterations.
+    @property auto byChain() const @safe @nogc
+    {
+        import std.range : evenChunks;
+        return trace.evenChunks(chains);
+    }
+}
+
+/++ Params:
+        fit = Nonempty sampling fit.
+        name = Exact CSV label, including any one-based indices or sampler suffix.
+        phase = Sampling by default, or saved warmup.
+    Returns: A named read-only trace sharing the phase storage across all chains.
+    Throws: CsvException for an empty fit or an unknown label.
++/
+FitColumn column(const SampleFit fit, string name, DrawPhase phase = DrawPhase.sampling) @safe
+{
+    enforce!CsvException(fit.chainCount, "Cannot select a column from an empty fit");
+    auto data = fit.chain(0).pooledColumn(name, phase == DrawPhase.warmup);
+    return FitColumn(name, data, fit.chainCount);
+}
+
+///
+unittest
+{
+    import cmdstan.sampling : readSampleFit;
+    auto fit = readSampleFit("tests/fixtures/matrix.csv");
+    assert(fit.column("m.2.3").draws == [23, 123]);
+    assert(fit.column("m.2.3", DrawPhase.warmup).draws == [-23]);
+}
+
+/++ Params:
+        fit = Sampling fit to inspect.
+        phase = Sampling by default, or saved warmup.
+        includeSampler = Include labels ending in __, such as lp__, when true.
+    Returns: A lazy forward range of named scalar columns in CSV header order.
+        An empty fit yields an empty range. The range keeps the fit storage alive.
++/
+auto columns(const SampleFit fit, DrawPhase phase = DrawPhase.sampling, bool includeSampler = false) @safe
+{
+    import std.algorithm.iteration : filter, map;
+    const(string)[] labels = fit.chainCount ? fit.chain(0).columnNames : null;
+    return labels.filter!(name => includeSampler || !name.endsWith("__"))
+                 .map!(name => fit.column(name, phase));
+}
+
+///
+unittest
+{
+    import cmdstan.sampling : readSampleFit;
+    auto fit = readSampleFit("tests/fixtures/matrix.csv");
+    assert(fit.columns.front.name == "m.1.1");
+    assert(fit.columns(DrawPhase.sampling, true).front.name == "lp__");
+}
+
 /// One draw of a dense variable. Rank -1 means the extents are known at runtime.
 struct DrawValue(int rank = -1)
 {
@@ -326,6 +394,17 @@ unittest
     auto fit = readSampleFit(b, a);
     remove(a);
     remove(b);
+    import std.algorithm : equal, map;
+    assert(fit.columns.map!(c => c.name).equal(["x", "z.real", "z.imag", "t:1", "t:2"]));
+    assert(fit.column("x").draws == [11, 12, 1, 6]);
+    foreach (c; fit.columns)
+        foreach (i; 0 .. fit.chainCount)
+            assert(c.byChain[i] is fit.chain(i).column(c.name));
+    auto emptyWarmup = fit.column("z.imag", DrawPhase.warmup);
+    assert(emptyWarmup.byChain.length == 2 && emptyWarmup.byChain[1].length == 0);
+    assertThrown!CsvException(fit.column("z"));
+    assert(SampleFit.init.columns.empty);
+    assertThrown!CsvException(SampleFit.init.column("x"));
     auto x = fit.variable!0("x");
     assert(x.shape == [2, 2]);
     assert(x.byChain[1] is fit.chain(1).column("x"));
