@@ -65,6 +65,10 @@ plot "traces.csv" using 1:2 with linespoints title "theta", \
 import cmdstan;
 
 auto fit = readSampleFit("tests/fixtures/matrix.csv");
+auto lp = fit.variable!0("lp__").draws;   // Expect a scalar at lookup.
+string name = "lp__";                     // Or get the name from the caller.
+assert(fit.variable(name).element().draws is lp);
+
 auto m = fit.variable!2("m");
 assert(m.shape == [1, 2, 2, 3]);          // chains, iterations, rows, columns
 assert(m.at(0, 1)[1, 2] == 123);          // chain 0, iteration 1
