@@ -25,26 +25,24 @@ void main(string[] args)
 
     // One contiguous trace per chain for the first group's probability.
     auto probability = fit.variable("probability");
-    foreach (i, trace; probability.series(0))
+    import std.range : enumerate;
+    foreach (i, trace; probability.element(0).byChain.enumerate)
         writeln("Chain ", fit.chain(i).chainId, " mean probability = ", trace.sum / trace.length);
 
     // Reconstruct each probability from the parameters of the same draw.
-    auto mu = fit.variable("mu").series();
-    auto sigma = fit.variable("sigma").series();
-    auto z = fit.variable("z");
-    foreach (i, part; probability.byChain)
+    auto mu = fit.variable!0("mu").draws;
+    auto sigma = fit.variable!0("sigma").draws;
+    auto z = fit.variable!1("z");
+    foreach (group; 0 .. survey.J)
     {
-        foreach (group; 0 .. survey.J)
+        auto offsets = z.element(group).draws;
+        auto probabilities = probability.element(group).draws;
+        foreach (draw, p; probabilities)
         {
-            auto offsets = z.byChain[i].series(group);
-            auto probabilities = part.series(group);
-            foreach (draw, p; probabilities)
-            {
-                double logOdds = mu[i][draw] + sigma[i][draw] * offsets[draw];
-                double expected = 1.0 / (1.0 + exp(-logOdds));
-                enforce(isClose(p, expected, 1e-12, 1e-14),
-                        "Group probability disagrees with the parameters of its draw");
-            }
+            double logOdds = mu[draw] + sigma[draw] * offsets[draw];
+            double expected = 1.0 / (1.0 + exp(-logOdds));
+            enforce(isClose(p, expected, 1e-12, 1e-14),
+                    "Group probability disagrees with the parameters of its draw");
         }
     }
 }

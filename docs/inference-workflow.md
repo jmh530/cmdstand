@@ -22,6 +22,7 @@ Create `source/app.d` with the following program. Run both commands from the `su
 import cmdstan;
 import std.algorithm : sum;
 import std.exception : enforce;
+import std.range : enumerate;
 import std.stdio : writeln;
 
 void main(string[] args)
@@ -41,7 +42,7 @@ void main(string[] args)
         auto fit = model.sample(Survey(10, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]), options);
 
         auto diagnostics = fit.samplerDiagnostics();
-        foreach (i, trace; fit.variable("theta").series())
+        foreach (i, trace; fit.variable!0("theta").byChain.enumerate)
             writeln("Chain ", fit.chain(i).chainId, " mean theta = ", trace.sum / trace.length,
                     ", divergences = ", diagnostics.chains[i].divergences.get);
         foreach (path; fit.csvPaths) writeln(path);
@@ -71,7 +72,7 @@ void main(string[] args)
 dub run -- fit
 ```
 
-The fields of `Survey` match the data declarations in the [Bernoulli model](../examples/bernoulli/bernoulli.stan). Each trace returned by `series()` is a read-only view of one chain's retained draws. The program prints a mean and a divergence count per chain. For a fuller assessment, inspect tree depth, energy, R-hat and effective sample size as well. [CmdStanD summaries and diagnostics](sampling.md#summarize-saved-chains) · [Interpreting CmdStan diagnostics](https://mc-stan.org/docs/cmdstan-guide/diagnose_utility.html)
+The fields of `Survey` match the data declarations in the [Bernoulli model](../examples/bernoulli/bernoulli.stan). Each trace returned by `byChain` is a read-only view of one chain's retained draws. The program prints a mean and a divergence count per chain. For a fuller assessment, inspect tree depth, energy, R-hat and effective sample size as well. [CmdStanD summaries and diagnostics](sampling.md#summarize-saved-chains) · [Interpreting CmdStan diagnostics](https://mc-stan.org/docs/cmdstan-guide/diagnose_utility.html)
 
 The last two paths identify this fit's chain CSVs. Keep both files. Setting `outputDir` before sampling makes the run directory yours to keep or remove. With the default transient output, you can still analyze the in-memory draws, but successful sampling cleans up the CSVs that standalone generated quantities needs.
 

@@ -130,7 +130,7 @@ Run it from the repository root with an existing CmdStan installation:
 dub run --root=examples/hierarchical-logistic -- examples/hierarchical-logistic/survey.stan
 ```
 
-`fit.variable("probability").series(0)` returns one trace per chain for the first group. The example prints the mean of each trace, then checks every group's probability against the population parameters and group offset from that same chain and draw.
+`fit.variable("probability").element(0).byChain` returns one trace per chain for the first group. The example prints the mean of each trace, then checks every group's probability against the population parameters and group offset from that same chain and draw.
 
 Pass the saved chains from one HMC fit to `diagnose` to check for divergences, maximum tree depth, and other sampling problems. A completed check returns CmdStan's report, including any findings. A failed invocation raises `DiagnoseException` with the tool's error output.
 

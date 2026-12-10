@@ -3,12 +3,14 @@
     Use `asStanArray` on an input slice and keep its elements valid until JSON
     serialization completes. The writer visits logical indices, including for transposed
     and strided views. Use `asSlice` on a posterior variable to select a read-only
-    view of its draw buffer. The first axis is saved iteration.
+    view of its draw buffer. A full fit variable starts with chain and saved
+    iteration. A pooled draw sequence starts with the combined iteration axis.
 +/
 module cmdstan.mir;
 
 public import cmdstan.json : asStanArray;
 import cmdstan.csv : CsvException, DrawView;
+import cmdstan.posterior : FitVariable, DrawRange, DrawValue;
 import mir.ndslice.slice : Slice, Universal;
 import std.exception : enforce;
 import std.meta : allSatisfy, Filter;
@@ -76,7 +78,7 @@ version (unittest)
 +/
 IndexedDraws asSlice(DrawView view) @safe
 {
-    return IndexedDraws(view);
+    return IndexedDraws(view.shape, view.strides, view.storage);
 }
 
 unittest
@@ -92,6 +94,103 @@ unittest
     assert(matrices[1][1, 2] == trace[1]);
 }
 
+/++ Params:
+        rank = Number of Stan axes, or -1 for runtime rank.
+        view = Packed fit variable with axes chain, iteration and Stan coordinates.
+    Returns: A borrowed read-only Mir slice for checked ranks, or a selector
+        handle for runtime rank. Ranges retain axes and integers select positions.
+    Throws: CsvException for an invalid shape or backing span.
++/
+auto asSlice(int rank)(FitVariable!rank view) @safe
+{
+    auto indexed = IndexedDraws(view.shape, view.strides, view.storage);
+    static if (rank < 0) return indexed;
+    else return indexed.all!(rank + 2);
+}
+
+///
+unittest
+{
+    import cmdstan.sampling : readSampleFit;
+    import cmdstan.posterior : variable;
+    auto m = readSampleFit(fixturePath("tests/fixtures/matrix.csv")).variable!2("m");
+    auto all = m.asSlice;
+    assert(all.shape == [1, 2, 2, 3]);
+    assert(all[0, 1, 1, 2] == m.at(0, 1)[1, 2]);
+    auto matrices = m.draws.asSlice;
+    assert(matrices.shape == [2, 2, 3]);
+    foreach (i; 0 .. matrices.length)
+        assert(&matrices[i][1, 2] == &m.element(1, 2).draws[i]);
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory, removeArtifactDirectory;
+    import cmdstan.posterior : variable, DrawPhase;
+    import cmdstan.sampling : readSampleFit;
+    import std.file : readText, write;
+    import std.path : buildPath;
+    import std.string : replace;
+
+    auto dir = newDirectory(null, "mir-packed-");
+    scope (exit) removeArtifactDirectory(dir);
+    auto a = buildPath(dir, "a.csv");
+    auto b = buildPath(dir, "b.csv");
+    auto fixture = "# model = matrix_model\n" ~ readText(fixturePath("tests/fixtures/matrix.csv"));
+    write(a, fixture);
+    write(b, fixture.replace("id = 7", "id = 3").replace("123", "456").replace("-23", "-56"));
+    auto fit = readSampleFit(a, b);
+    auto m = fit.variable!2("m");
+    auto matrices = m.draws.asSlice;
+    assert(matrices.shape == [4, 2, 3]);
+    assert(matrices[1, 1, 2] == 123 && matrices[3, 1, 2] == 456);
+    static assert(!__traits(compiles, matrices[3, 1, 2] = 0));
+    auto cursor = m.byChain[1];
+    auto head = m.byChain[0];
+    head.popBack();
+    assert(head.storage is m.storage[0 .. 21]); // Last coefficient starts at 5 * 4.
+    assert(&head.asSlice[0, 1, 2] == &head.storage[$ - 1]);
+    assert(&head.front.asSlice[1, 2] == &head.storage[$ - 1]);
+    head.popFront();
+    assert(head.asSlice.shape == [0, 2, 3]);
+    cursor.popFront();
+    assert(cursor.asSlice.shape == [1, 2, 3]);
+    assert(&cursor.asSlice[0, 1, 2] == &fit.chain(1).column("m.2.3")[1]);
+    auto last = fit.variable("m").asSlice[1, 1, 0 .. $, 0 .. $];
+    assert(&last[1, 2] == &matrices[3, 1, 2]);
+    auto warm = fit.variable!2("m", DrawPhase.warmup).draws.asSlice;
+    assert(warm.shape == [2, 2, 3] && warm[1, 1, 2] == -56);
+}
+
+/++ Params:
+        rank = Number of Stan axes, or -1 for runtime rank.
+        view = Remaining pooled or chain-local sequence of draws.
+    Returns: Shared Mir slice with leading iteration axis for a checked rank,
+        or a runtime-rank selector handle.
+    Throws: CsvException for an invalid shape or backing span.
++/
+auto asSlice(int rank)(DrawRange!rank view) @safe
+{
+    auto indexed = IndexedDraws(view.shape, view.strides, view.storage);
+    static if (rank < 0) return indexed;
+    else return indexed.all!(rank + 1);
+}
+
+/++ Params:
+        rank = Number of Stan axes, or -1 for runtime rank.
+        view = Structured value at one saved draw.
+    Returns: A read-only Mir slice for a checked positive rank, or a runtime-rank
+        selector handle. Elements retain their original physical strides.
+    Throws: CsvException for an invalid shape or backing span.
++/
+auto asSlice(int rank)(DrawValue!rank view) @safe
+    if (rank != 0)
+{
+    auto indexed = IndexedDraws(view.shape, view.strides, view.storage);
+    static if (rank < 0) return indexed;
+    else return indexed.all!rank;
+}
+
 private struct Interval { size_t lower, upper; }
 private enum isInterval(T) = is(T == Interval);
 private enum isSelector(T) = isIntegral!T || isInterval!T;
@@ -99,7 +198,18 @@ private enum isSelector(T) = isIntegral!T || isInterval!T;
 /// Runtime-rank draw view supporting D multidimensional indexing and slicing.
 struct IndexedDraws
 {
-    private DrawView view;
+    private const(size_t)[] extents, steps;
+    private const(double)[] data;
+
+    private auto all(size_t rank)() const @safe
+    {
+        import std.meta : Repeat;
+        import std.typecons : Tuple;
+        enforce!CsvException(extents.length == rank, "Unexpected Mir slice rank");
+        Tuple!(Repeat!(rank, Interval)) ranges;
+        static foreach (axis; 0 .. rank) ranges[axis] = Interval(0, extents[axis]);
+        return opIndex(ranges.expand);
+    }
 
     /++ Params:
             axis = Zero-based dimension supplied by D for a dollar expression.
@@ -108,8 +218,8 @@ struct IndexedDraws
     +/
     size_t opDollar(size_t axis)() const @safe
     {
-        enforce!CsvException(axis < view.shape.length, "Draw axis out of bounds");
-        return view.shape[axis];
+        enforce!CsvException(axis < extents.length, "Draw axis out of bounds");
+        return extents[axis];
     }
 
     /++ Params:
@@ -136,42 +246,52 @@ struct IndexedDraws
         if (S.length && allSatisfy!(isSelector, S))
     {
         import std.conv : to;
-        enforce!CsvException(view.shape.length == S.length && view.strides.length == S.length,
-            "Expected one selector per axis for draw shape " ~ view.shape.to!string);
+        enforce!CsvException(extents.length == S.length && steps.length == S.length,
+            "Expected one selector per axis for draw shape " ~ extents.to!string);
         enum rank = Filter!(isInterval, S).length;
         size_t[rank] lengths;
         ptrdiff_t[rank] strides;
         size_t retained, offset;
-        size_t span = 1;
-        bool empty;
+        import std.algorithm : canFind;
+        bool empty = extents.canFind(0);
+        size_t last;
+        foreach (axis, extent; extents)
+        {
+            auto step = steps[axis];
+            enforce!CsvException(step <= ptrdiff_t.max, "Unrepresentable draw stride");
+            if (!empty)
+            {
+                enforce!CsvException(last < data.length &&
+                    (extent == 1 || step <= (data.length - 1 - last) / (extent - 1)),
+                    "Draw shape exceeds backing span");
+                last += (extent - 1) * step;
+            }
+        }
         foreach (axis, selector; selectors)
         {
-            auto extent = view.shape[axis];
-            enforce!CsvException(view.strides[axis] == span && span <= ptrdiff_t.max &&
-                (!extent || span <= view.data.length / extent), "Invalid dense draw layout");
+            auto extent = extents[axis];
+            auto step = steps[axis];
             static if (isInterval!(typeof(selector)))
             {
                 enforce!CsvException(selector.lower <= selector.upper && selector.upper <= extent,
                                      "Draw range out of bounds");
                 lengths[retained] = selector.upper - selector.lower;
-                strides[retained++] = cast(ptrdiff_t) span;
+                strides[retained++] = cast(ptrdiff_t) step;
                 empty = empty || selector.lower == selector.upper;
-                offset += selector.lower * span;
+                if (!empty) offset += selector.lower * step;
             }
             else
             {
                 enforce!CsvException(selector >= 0 && selector < extent, "Draw index out of bounds");
-                offset += cast(size_t) selector * span;
+                if (!empty) offset += cast(size_t) selector * step;
             }
-            span *= extent;
         }
-        enforce!CsvException(span == view.data.length, "Draw shape differs from buffer length");
         static if (rank == 0)
-            return view.data[offset];
+            return data[offset];
         else
         {
             // Empty selections need no offset, including a range starting at $.
-            auto tail = view.data[empty ? 0 : offset .. $];
+            auto tail = data[empty ? 0 : offset .. $];
             alias Result = Slice!(const(double)*, rank, Universal);
             return (() @trusted => Result(lengths, strides, tail.ptr))();
         }

@@ -3,7 +3,7 @@ module cmdstan.sampling;
 
 public import cmdstan.hmc : AdaptOptions, HmcOptions, Metric, Sampler;
 import cmdstan.hmc : prepareMetrics, realArg, samplerArgs, validateHmc;
-import cmdstan.csv : ChainDraws, readSampleCsv;
+import cmdstan.csv : ChainDraws, readChain;
 import cmdstan.internal.workspace : fullPath, newDirectory, removeArtifactDirectory;
 import cmdstan.json : JsonFile, writeStanJson;
 import core.atomic : atomicLoad, atomicStore;
@@ -454,11 +454,20 @@ struct SampleFit
     +/
     const(ChainDraws) chain(size_t index) const @safe { return draws[index]; }
 
-    private void append(ChainDraws chain, string path)
+    private ChainDraws readNext(string path, size_t total)
     {
-        enforce!SamplingException(!draws.length || draws[0].columnNames == chain.columnNames,
-                                  "Inconsistent column schema in " ~ path);
-        draws ~= chain;
+        auto file = File(path, "rb");
+        return readChain(file, path, file.size, (ref ChainDraws next) {
+            if (!draws.length) next.reserve(total);
+            else
+            {
+                ref first = draws[0];
+                enforce!SamplingException(first.columnNames == next.columnNames &&
+                    first.sampleCount == next.sampleCount && first.warmupCount == next.warmupCount,
+                    "Inconsistent chain dimensions or columns in " ~ path);
+                next.share(first, draws.length);
+            }
+        });
     }
 }
 
@@ -483,7 +492,7 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
     bool[uint] seen;
     foreach (path; csvPaths)
     {
-        auto chain = readSampleCsv(path);
+        auto chain = fit.readNext(path, csvPaths.length);
         if (chain.nativeChainCount > 1) chain.id = nativeChainId(chain, path);
         if (csvPaths.length > 1)
         {
@@ -502,7 +511,7 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
         }
         if (!fit.draws.length) fit.seed = seed;
         else if (fit.seed != seed) fit.seed = 0;
-        fit.append(chain, path);
+        fit.draws ~= chain;
         fit.sourceFiles ~= fullPath(path);
     }
     return fit;
@@ -547,6 +556,17 @@ unittest
     assert(fit.csvPaths == paths);
     assert(fit.chainCount == 2 && fit.chain(0).chainId == 2 && fit.chain(1).chainId == 7);
     assert(fit.seed == 12 && !fit.artifacts.directory.length);
+    foreach (name; fit.chain(0).columnNames)
+    {
+        auto left = fit.chain(0).column(name);
+        assert(left.ptr + left.length == fit.chain(1).column(name).ptr);
+        auto warm = fit.chain(0).warmupColumn(name);
+        assert(warm.ptr + warm.length == fit.chain(1).warmupColumn(name).ptr);
+    }
+    auto matrix = fit.chain(1).variable("m");
+    assert(matrix.strides == [1, 4, 8]);
+    assert(matrix.series(1, 2) is fit.chain(1).column("m.2.3"));
+    assertThrown!CsvException(matrix.data);
     assertThrown!SamplingException(readSampleFit());
     assertThrown!SamplingException(readSampleFit(a, a));
     write(b, second.replace("id = 2", "id = 0"));
@@ -739,13 +759,13 @@ package SampleFit sampleData(T, I)(string exe, auto ref const T data, SampleOpti
     {
         try
         {
-            auto draws = readSampleCsv(c.csv);
+            auto draws = fit.readNext(c.csv, run.chains.length);
             enforce!SamplingException(draws.hasRecordedId && draws.chainId == c.id &&
                 draws.sampleCount == 1 + (o.samples - 1) / o.thin &&
                 draws.warmupCount == (o.sampler != Sampler.fixedParam && o.saveWarmup && o.warmup ?
                                       1 + (o.warmup - 1) / o.thin : 0),
                 "Unexpected chain ID or draw counts in " ~ c.csv);
-            fit.append(draws, c.csv);
+            fit.draws ~= draws;
         }
         catch (Exception cause)
         {

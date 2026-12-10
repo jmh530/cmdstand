@@ -57,13 +57,62 @@ plot "traces.csv" using 1:2 with linespoints title "theta", \
      "traces.csv" using 1:3 with linespoints title "det(A)"
 ```
 
-## How draws are stored
+## Select a variable across chains
 
-Use `fit.variable("A")` to select a model variable across chains. Its shape starts with chain and saved iteration, followed by the Stan indices. For a matrix, `fit.variable("A").series(0, 1)` returns a read-only trace per chain for Stan's `A[1, 2]`. Use `combinedSeries(0, 1)` when a plot or calculation needs one contiguous array. It copies draws in chain order. The default phase contains sampling draws; pass `DrawPhase.warmup` to select saved warmup. Each entry of `byChain` is a `DrawView` that also works with the optional Mir adapter.
+`fit.variable("m")` discovers the rank from the CSV header. Use `variable!2("m")` when the caller expects two Stan axes. Selection checks that expectation immediately and throws `CsvException` on a mismatch. A scalar has rank 0, a vector or row vector rank 1, and a matrix rank 2. An array of matrices has one additional axis per array dimension. The CSV labels establish the extents but cannot distinguish a matrix from a two-dimensional array with the same labels.
+
+```d
+import cmdstan;
+
+auto fit = readSampleFit("tests/fixtures/matrix.csv");
+auto lp = fit.variable!0("lp__").draws;   // Expect a scalar at lookup.
+string name = "lp__";                     // Or get the name from the caller.
+assert(fit.variable(name).element().draws is lp);
+
+auto m = fit.variable!2("m");
+assert(m.shape == [1, 2, 2, 3]);          // chains, iterations, rows, columns
+assert(m.at(0, 1)[1, 2] == 123);          // chain 0, iteration 1
+assert(fit.variable("m").at(1)[1, 2] == 123);
+
+auto coefficient = m.element(1, 2);        // Stan m[2, 3]
+assert(coefficient.draws == [23, 123]);    // native const(double)[]
+assert(coefficient.byChain[0] is fit.chain(0).column("m.2.3"));
+assert(fit.variable!2("m", DrawPhase.warmup).element(1, 2).draws == [-23]);
+```
+
+`m.draws` is a random-access range of borrowed matrices. Pooled index `chain * iterations + draw` advances through each chain in fit order. Use `m.byChain` to retain chain boundaries. Each scalar coefficient occupies one contiguous slice across chains. The coefficients within a matrix at one draw are strided. Index the matrix directly for read-only calculations. For a factorization that overwrites a dense column-major matrix, allocate one workspace and refill it for each draw.
+
+```d
+double[6] workspace;                       // 2 rows by 3 columns
+foreach (matrix; m.draws)
+{
+    matrix.copyTo(workspace[]);
+    // Pass workspace to a routine accepting a writable column-major matrix.
+}
+assert(workspace[] == [111, 121, 112, 122, 113, 123]);
+```
+
+With the optional Mir adapter, a checked rank gives a native read-only slice directly. Pooling the draw and chain axes gives a three-dimensional slice whose elements are matrices.
+
+```d
+import cmdstan.mir : asSlice;
+
+auto matrices = m.draws.asSlice;
+assert(matrices.shape == [2, 2, 3]);
+foreach (matrix; matrices)
+    assert(matrix[0, 0] < matrix[1, 0]);
+
+auto selected = fit.variable("m").asSlice[0, 1, 0 .. $, 0 .. $];
+assert(selected.shape == [2, 3] && selected[1, 2] == 123);
+```
+
+The runtime-rank selector uses one argument per logical axis. The two ranges in the last example determine the Mir result rank at compile time. All these views share the fit's read-only numerical storage. Retaining a view can keep the entire phase allocation alive. For a structured variable in one chain of a multi-chain fit, use `series` or strided indexing. Its `storage` span includes intervening chains and `data` throws when that span has gaps.
 
 Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Complex and tuple outputs can be read by exact CSV column label on a chain. Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
 
 Use `fit.samplerDiagnostics()` to inspect divergent transitions, maximum-depth hits, acceptance, step sizes, leapfrog steps and energies in the retained HMC draws. Each entry in `diagnostics.chains` identifies its chain. For example, `diagnostics.totalDivergences` counts divergences across chains and `diagnostics.minimumEbfmi` gives the lowest chain E-BFMI. Inspect `.isNull` before reading `.get` when a statistic may be unavailable, such as E-BFMI for constant energy or a tree-depth count for static HMC.
+
+## How draws are stored
 
 CmdStan writes one saved draw per CSV row. Within that row it walks down each matrix column before moving to the next column. Here are the matrix columns from the example:
 

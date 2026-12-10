@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sampling fits pack each phase by scalar column, chain and saved iteration. Replace fit-level `series(indices)` with `element(indices).byChain` and `combinedSeries(indices)` with `element(indices).draws`. For a scalar, `variable!0(name).draws` returns the pooled read-only slice. Checked matrix variables support iteration over borrowed matrices in Phobos and Mir. [Draw examples](docs/draws.md#select-a-variable-across-chains)
+
 ## v0.1.0
 
 CmdStanD brings CmdStan model compilation, inference and posterior analysis to D. The core uses Phobos and runs unmodified CmdStan executables. Python, R and Julia are unnecessary at runtime.
