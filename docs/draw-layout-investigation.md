@@ -1,6 +1,8 @@
 # Posterior draw memory layouts
 
-**Recommendation for maintainer review.** Keep CmdStanD's chain-owned phase buffers. Build the first shared statistical kernels against a borrowed sequence of chain traces, with an optional reusable workspace. Keep a packed parameter/chain/draw array as an explicit target for a consumer that requires it. The experiments support that conversion for some repeated analyses of draw-major data. They do not establish a general payoff for converting existing CmdStanD fits or for shipping multiple owning layouts in the importer.
+**Subsequent maintainer decision.** Adopt packed parameter/chain/draw storage for SampleFit to expose a native pooled scalar slice and a borrowed sequence of structured draws. The benchmark results below describe the original baseline. The decision rests on API ergonomics. The measurements did not show a general speedup. [Current API and examples](draws.md#select-a-variable-across-chains)
+
+**Original investigation recommendation.** Keep CmdStanD's chain-owned phase buffers. Build the first shared statistical kernels against a borrowed sequence of chain traces, with an optional reusable workspace. Keep a packed parameter/chain/draw array as an explicit target for a consumer that requires it. The experiments support that conversion for some repeated analyses of draw-major data. They do not establish a general payoff for converting existing CmdStanD fits or for shipping multiple owning layouts in the importer.
 
 ## What the interfaces actually store
 
