@@ -977,7 +977,9 @@ void main(string[] args)
                 assert(trace is fixedChain.column(label));
                 auto expected = 100 * (g + 1) + 10 * (r + 1) + c + 1;
                 assert(trace == [expected, expected]);
-                assert(allMatrices.combinedSeries(g, r, c) == trace);
+                auto pooled = allMatrices.element(g, r, c).draws;
+                assert(pooled == trace);
+                assert(pooled is importedFixedFit.chain(0).column(label));
                 assert(warmA.series(g, r, c).length == 0);
             }
     auto files = runSample(model.executable, input, root, o);

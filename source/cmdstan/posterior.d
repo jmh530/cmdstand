@@ -9,104 +9,224 @@ import std.exception : enforce;
 /// Select retained sampling draws (the default) or saved warmup draws.
 enum DrawPhase { sampling, warmup }
 
-/// One variable in one phase. Each chain owns a separate numeric buffer.
-struct FitVariable
+/// One draw of a dense variable. Rank -1 means the extents are known at runtime.
+struct DrawValue(int rank = -1)
 {
-    private DrawView[] parts;
-    private size_t[] extents;
+    private const(size_t)[] extents, steps;
+    private const(double)[] span;
 
-    /// Returns: Number of chains, saved iterations per chain, then the Stan variable extents.
-    @property const(size_t)[] shape() const @safe pure nothrow { return extents; }
-
-    /// Returns: Per-chain views sharing the original draws, in the fit's chain order.
-    @property const(DrawView)[] byChain() const @safe pure nothrow { return parts; }
+    /// Returns: Stan variable extents in CSV index order.
+    @property auto shape() const @safe { return extents; }
+    /// Returns: Element strides in doubles.
+    @property auto strides() const @safe { return steps; }
+    /// Returns: Read-only backing span, including gaps between coefficients.
+    @property auto storage() const @safe { return span; }
 
     /++ Params:
-            coordinates = Zero-based Stan variable indices. Omit for a scalar.
-        Returns: One contiguous read-only trace per chain. The outer array is
-            newly allocated. Its slices keep the original draw storage alive
-            and are empty when the selected phase has no saved iterations.
-        Throws: CsvException for missing or out-of-bounds coordinates.
+            coordinates = One zero-based index per Stan axis, empty for a scalar.
+        Returns: The coefficient at those coordinates.
+        Throws: CsvException for invalid coordinates.
     +/
-    const(double)[][] series(const(size_t)[] coordinates...) const @safe
+    double opIndex(const(size_t)[] coordinates...) const @safe
     {
-        auto traces = new const(double)[][parts.length];
-        foreach (i, ref part; parts) traces[i] = part.series(coordinates);
-        return traces;
+        enforce!CsvException(coordinates.length == extents.length, "Wrong number of variable indices");
+        size_t offset;
+        foreach (axis, index; coordinates)
+        {
+            enforce!CsvException(index < extents[axis], "Variable index out of bounds");
+            offset += index * steps[axis];
+        }
+        enforce!CsvException(offset < span.length, "Empty draw value");
+        return span[offset];
     }
 
     /++ Params:
-            coordinates = Zero-based Stan variable indices. Omit for a scalar.
-        Returns: A newly allocated, mutable array containing the selected
-            trace from each chain in sequence. Within a chain, iteration
-            order is preserved. A phase with no draws produces an empty array.
-        Throws: CsvException for invalid coordinates or too many combined draws.
+            destination = Writable workspace with exactly one double per coefficient.
+                Use storage disjoint from the fit. The first Stan axis varies fastest
+                (column-major for a matrix).
+        Throws: CsvException for a size mismatch, overlap with draw storage or an empty draw value.
     +/
-    double[] combinedSeries(const(size_t)[] coordinates...) const @safe
+    void copyTo(double[] destination) const @safe
     {
-        if (!parts.length) return null;
-        auto first = parts[0].series(coordinates);
-        size_t count = first.length;
-        enforce!CsvException(!count || parts.length <= size_t.max / double.sizeof / count,
-                             "Too many draws to combine");
-        auto result = new double[parts.length * count];
-        result[0 .. count] = first[];
-        foreach (i, ref part; parts[1 .. $])
-            result[(i + 1) * count .. (i + 2) * count] = part.series(coordinates)[];
-        return result;
+        import std.array : overlap;
+        size_t width = 1;
+        foreach (extent; extents) width *= extent;
+        enforce!CsvException(span.length && destination.length == width,
+                             "Incorrect workspace size for draw");
+        enforce!CsvException(!overlap(destination, span).length, "Workspace overlaps draws");
+        // Canonical dense Stan columns are equally spaced for a single draw.
+        auto step = steps.length ? steps[0] : 1;
+        foreach (i, ref cell; destination) cell = span[i * step];
+    }
+}
+
+/// Borrowed random-access range of structured values in saved iteration order.
+struct DrawRange(int rank = -1)
+{
+    private DrawView pooled;
+    private size_t first, count;
+
+    /// Returns: Number of remaining draws.
+    @property size_t length() const @safe { return count; }
+    /// Returns: Whether the range contains no draws.
+    @property bool empty() const @safe { return count == 0; }
+    /// Returns: An independent cursor over the same data.
+    @property auto save() @safe { return this; }
+    /// Returns: Remaining draw count followed by the variable extents.
+    @property const(size_t)[] shape() const @safe
+    {
+        return pooled.shape.length ? [count] ~ pooled.shape[1 .. $] : null;
+    }
+    /// Returns: Strides of the draw and variable axes, in doubles.
+    @property auto strides() const @safe { return pooled.strides; }
+    /// Returns: Backing span starting at the first remaining draw, including gaps.
+    @property const(double)[] storage() const @safe
+    {
+        return count ? pooled.storage[first .. $] : null;
+    }
+
+    /++ Params:
+            index = Zero-based index in this range.
+        Returns: A read-only variable view at one draw.
+        Throws: CsvException for an out-of-range index.
+    +/
+    auto opIndex(size_t index) const @safe
+    {
+        enforce!CsvException(index < count, "Draw index out of bounds");
+        return DrawValue!rank(pooled.shape[1 .. $], pooled.strides[1 .. $],
+                              pooled.storage[first + index .. $]);
+    }
+
+    /// Returns: The first draw of a nonempty range.
+    @property auto front() const @safe { return this[0]; }
+    /// Returns: The last draw of a nonempty range.
+    @property auto back() const @safe { return this[count - 1]; }
+    /// Advance past the first draw. Requires a nonempty range.
+    void popFront() @safe { assert(count); ++first; --count; }
+    /// Discard the last draw. Requires a nonempty range.
+    void popBack() @safe { assert(count); --count; }
+}
+
+/// One variable in a packed sampling or warmup phase. Rank counts only Stan axes.
+struct FitVariable(int rank = -1)
+{
+    private DrawView pooled;
+    private size_t chains, iterations;
+
+    /// Returns: Chain count, saved iterations per chain and Stan variable extents.
+    @property const(size_t)[] shape() const @safe
+    {
+        return pooled.shape.length ? [chains, iterations] ~ pooled.shape[1 .. $] : null;
+    }
+    /// Returns: Strides for chain, iteration and Stan axes, in doubles.
+    @property const(size_t)[] strides() const @safe { return [iterations] ~ pooled.strides; }
+    /// Returns: Read-only phase storage for this variable in packed column order.
+    @property auto storage() const @safe { return pooled.storage; }
+
+    private auto sequence(size_t first, size_t count) const @safe
+    {
+        static if (rank == 0) return pooled.storage[first .. first + count];
+        else return DrawRange!rank(pooled, first, count);
+    }
+
+    /// Returns: All saved draws in chain order. Rank zero gives a native read-only
+    /// slice. Other ranks give a random-access range of borrowed variable views.
+    @property auto draws() const @safe { return sequence(0, chains * iterations); }
+
+    /// Returns: A random-access range of per-chain draw sequences in fit order.
+    @property auto byChain() const @safe
+    {
+        import std.algorithm.iteration : map;
+        import std.range : iota;
+        auto view = this;
+        return iota(chains).map!(i => view.sequence(i * view.iterations, view.iterations));
+    }
+
+    /++ Params:
+            coordinates = Zero-based indices for one scalar coefficient.
+        Returns: A scalar variable sharing all chains and iterations of this coefficient.
+        Throws: CsvException for invalid coordinates.
+    +/
+    auto element(const(size_t)[] coordinates...) const @safe
+    {
+        auto trace = pooled.series(coordinates);
+        return FitVariable!0(DrawView(pooled.shape[0 .. 1], pooled.strides[0 .. 1], trace),
+                             chains, iterations);
+    }
+
+    /++ Params:
+            index = Zero-based pooled draw index, advancing iteration before chain.
+        Returns: The selected scalar or structured value, sharing fit storage.
+        Throws: CsvException for an invalid index.
+    +/
+    auto at(size_t index) const @safe
+    {
+        enforce!CsvException(index < chains * iterations, "Draw index out of bounds");
+        return draws[index];
+    }
+
+    /++ Params:
+            chain = Zero-based chain in fit order.
+            draw = Zero-based saved iteration within the chain.
+        Returns: The scalar or structured value for the specified chain and iteration.
+        Throws: CsvException for an invalid chain or iteration.
+    +/
+    auto at(size_t chain, size_t draw) const @safe
+    {
+        enforce!CsvException(chain < chains && draw < iterations, "Chain or draw index out of bounds");
+        return at(chain * iterations + draw);
     }
 }
 
 /++ Params:
-        fit = Sampling fit with at least one chain.
-        name = Base variable name, or exact scalar sampler diagnostic name.
-        phase = Sampling by default. Warmup selects only the saved warmup.
-    Returns: Read-only variable views with axes [chain, saved iteration,
-        Stan indices...]. Chain order matches fit.chain. Allocates descriptors
-        and shapes, sharing the fit's numeric storage even after the fit
-        goes out of scope. Equal-length chains need not be contiguous.
-    Throws: CsvException for an empty fit, unknown name, unsupported layout
-        or inconsistent chain shapes. CSV cannot identify variables with no
-        columns; complex and tuple outputs require exact raw column access.
+        rank = Expected number of Stan variable axes, excluding chain and iteration.
+            Omit for runtime-rank access. Use 0 for a scalar, 1 for a vector-shaped
+            variable and 2 for a matrix-shaped variable.
+        fit = Nonempty sampling fit.
+        name = Base name of a dense variable or exact scalar diagnostic name.
+        phase = Sampling by default, or saved warmup.
+    Returns: A read-only variable sharing the packed phase and keeping it alive.
+        The header establishes indexed extents and cannot distinguish declarations
+        that emit identical labels, or identify variables with zero emitted columns.
+    Throws: CsvException for an empty fit, unknown name, unsupported labels or rank mismatch.
 +/
-FitVariable variable(const SampleFit fit, string name, DrawPhase phase = DrawPhase.sampling) @safe
+auto variable(int rank = -1)(const SampleFit fit, string name, DrawPhase phase = DrawPhase.sampling) @safe
+    if (rank >= -1)
 {
     enforce!CsvException(fit.chainCount, "Cannot select a variable from an empty fit");
-    FitVariable result;
-    result.parts = new DrawView[fit.chainCount];
-    foreach (i, ref part; result.parts)
-    {
-        auto chain = fit.chain(i);
-        final switch (phase)
-        {
-            case DrawPhase.sampling: part = chain.variable(name); break;
-            case DrawPhase.warmup: part = chain.warmupVariable(name); break;
-        }
-        if (i == 0) result.extents = [fit.chainCount] ~ part.shape.dup;
-        else enforce!CsvException(part.shape == result.extents[1 .. $],
-                                  "Inconsistent chain shape for " ~ name);
-    }
-    return result;
+    auto first = fit.chain(0);
+    auto warming = phase == DrawPhase.warmup;
+    auto pooled = first.pooledVariable(name, warming);
+    static if (rank >= 0)
+        enforce!CsvException(pooled.shape.length - 1 == rank, "Unexpected variable rank for " ~ name);
+    return FitVariable!rank(pooled, fit.chainCount, warming ? first.warmupCount : first.sampleCount);
 }
 
 ///
 unittest
 {
     import cmdstan.sampling : readSampleFit;
-    auto fit = readSampleFit("tests/fixtures/matrix.csv");
-    auto m = fit.variable("m");
-    assert(m.shape == [1, 2, 2, 3]);
-    assert(m.series(0, 1)[0] is fit.chain(0).column("m.1.2"));
-    assert(m.combinedSeries(0, 1) == [12, 112]);
-}
-
-unittest
-{
-    import cmdstan.sampling : readSampleFit;
     import std.exception : assertThrown;
-    auto m = readSampleFit("tests/fixtures/matrix.csv").variable("m");
-    assertThrown!CsvException(m.combinedSeries(0));
-    assertThrown!CsvException(m.combinedSeries(0, 3));
+    import std.range.primitives : isRandomAccessRange;
+    auto fit = readSampleFit("tests/fixtures/matrix.csv");
+    auto m = fit.variable!2("m");
+    assert(m.shape == [1, 2, 2, 3]);
+    static assert(isRandomAccessRange!(typeof(m.draws)));
+    assert(m.element(1, 2).draws == [23, 123]);
+    assert(m.at(1)[1, 2] == m.at(0, 1)[1, 2]);
+    assert(m.byChain[0][1][1, 2] == 123);
+    double[6] workspace;
+    import std.range : enumerate;
+    foreach (i, matrix; m.draws.enumerate)
+    {
+        matrix.copyTo(workspace[]);
+        assert(workspace[0] == m.at(i)[0, 0]);
+    }
+    assert(workspace[] == [111, 121, 112, 122, 113, 123]);
+    assert(fit.variable("m").at(1)[1, 2] == 123);
+    assertThrown!CsvException(fit.variable!1("m"));
+    assertThrown!CsvException(m.element(0, 3));
+    assertThrown!CsvException(m.at(1, 0));
 }
 
 /++ Params:
@@ -173,17 +293,16 @@ unittest
     auto fit = readSampleFit(b, a);
     remove(a);
     remove(b);
-    auto x = fit.variable("x");
+    auto x = fit.variable!0("x");
     assert(x.shape == [2, 2]);
-    assert(x.series()[1] is fit.chain(1).column("x"));
-    auto combined = x.combinedSeries();
-    assert(combined == [11, 12, 1, 6]);
-    combined[2] = -100;
-    assert(x.byChain[1].series()[0] == 1);
-    auto warm = fit.variable("x", DrawPhase.warmup);
-    assert(warm.shape == [2, 0] && warm.series() == [[], []]);
-    assert(warm.combinedSeries().length == 0);
-    assertThrown!CsvException(warm.combinedSeries(0));
+    assert(x.byChain[1] is fit.chain(1).column("x"));
+    assert(x.draws == [11, 12, 1, 6]);
+    assert(x.draws[2 .. $] is x.byChain[1]);
+    auto warm = fit.variable!0("x", DrawPhase.warmup);
+    assert(warm.shape == [2, 0] && warm.byChain.length == 2);
+    assert(warm.draws.length == 0 && warm.byChain[1].length == 0);
+    assertThrown!CsvException(warm.element(0));
+
     assert(fit.variableNames == ["x", "z", "t"]);
     assert(fit.samplerColumnNames == ["lp__"]);
     assertThrown!CsvException(fit.variable("absent"));

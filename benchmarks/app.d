@@ -26,10 +26,10 @@ void main(string[] args)
         double sum = 0;
         timer.reset();
         timer.start();
-        foreach (trace; selected.series(indices))
+        foreach (trace; selected.element(indices).byChain)
             foreach (value; trace) sum += value;
         timer.stop();
-        writefln("Segmented trace traversal: %d ns, sum %.17g", timer.peek.total!"nsecs", sum);
+        writefln("Per-chain trace traversal: %d ns, sum %.17g", timer.peek.total!"nsecs", sum);
         return;
     }
     enforce(args.length == 3, "Usage: bench-csv CHAIN.csv COLUMN | --json ROWS | --variable NAME CHAIN.csv...");
