@@ -124,6 +124,12 @@ unittest
     auto fit = readSampleFit(a, b);
     auto summary = fit.samplerDiagnostics;
     assert(summary.totalDivergences.get == 2 && summary.totalMaxDepthHits.get == 3);
+    auto selected = readSampleFit([a, b], [], ["divergent__", "energy*"]);
+    assert(selected.chain(0).columnNames == ["divergent__", "energy__"]);
+    auto partial = selected.samplerDiagnostics;
+    assert(partial.totalDivergences == summary.totalDivergences);
+    assert(partial.minimumEbfmi == summary.minimumEbfmi);
+    assert(partial.totalMaxDepthHits.isNull && partial.chains[0].meanAcceptance.isNull);
     auto first = summary.chains[0];
     assert(first.savedDraws == 3 && first.isHmc && first.chainId == 1);
     assert(first.divergences.get == 1 && first.maxDepthHits.get == 2);

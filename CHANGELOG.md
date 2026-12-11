@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `fit.columns` and `fit.variableNames` include the log density `lp__` with the model draws. `fit.samplerColumnNames` lists the other `__` labels.
+
+- Select model and sampler columns independently by name or wildcard when reopening saved sampling chains with `readSampleFit(paths, variables, samplerColumns)`. [Selective loading](docs/draws.md#load-selected-columns)
+
 - Use `fit.column(label)` to borrow a pooled scalar trace by its exact CSV label. Iterate `fit.columns` to summarize model coefficients in file order. [Column summary example](docs/draws.md#summarize-named-columns)
 
 ## v0.2.0

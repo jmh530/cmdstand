@@ -40,11 +40,49 @@ auto warmup = fit.chain(1).warmupColumn("theta");
 
 You can also pass an array of paths. For multiple files the reader checks distinct recorded chain IDs (including zero), the model name, column names and order, sampler algorithm and engine, iteration counts, thinning, and warmup retention. For native multi-chain runs, CmdStan records the starting ID in every header. Keep the original output filenames so the importer can identify each chain, even when you pass a subset or change the order. Choose files from the same analysis: two runs on different data can have identical headers. The fit owns its draws and leaves the CSVs in place. Its `seed` is the common recorded seed, or zero when seeds differ or are missing.
 
+## Load selected columns
+
+Pass a single path or an array of paths, followed by an array of selectors, to `readSampleFit`. A base name selects the entire variable. An exact CSV label selects a coefficient. These two calls use the hand-authored chains from the summary example.
+
+```d
+import cmdstan;
+
+auto paths = ["examples/column-summary/chain-5.csv", "examples/column-summary/chain-2.csv"];
+auto selected = readSampleFit(paths, ["beta.1"]);
+assert(selected.chain(0).columnNames == ["beta.1"]);
+assert(selected.column("beta.1").draws == [5, 7, 1, 3]);
+
+auto whole = readSampleFit(paths, ["beta"]);
+assert(whole.variable!1("beta").shape == [2, 2, 2]);
+```
+
+The optional third argument selects sampler columns independently. The log density `lp__` belongs to the model draws. Omit the third argument to keep all sampler diagnostics. The following examples use a Bernoulli fit with HMC diagnostics.
+
+```d
+auto file = "tests/fixtures/bernoulli-2.39.0.csv";
+auto modelOnly = readSampleFit(file, ["*"], []);
+assert(modelOnly.chain(0).columnNames == ["lp__", "theta"]);
+
+auto checks = readSampleFit(file, [], ["divergent__", "energy__"]);
+auto stats = checks.samplerDiagnostics();
+assert(stats.totalDivergences.get == 0 && stats.minimumEbfmi.get > 0);
+assert(stats.totalMaxDepthHits.isNull);  // treedepth__ was omitted
+
+auto both = readSampleFit(file, ["th*"], ["energy*"]);
+assert(both.chain(0).columnNames == ["energy__", "theta"]);
+```
+
+Each list accepts `[]` for none and `["*"]` for all. Pass `readSampleFit(paths)` to load everything. A single `*` matches zero or more characters anywhere in a full CSV label, including dots. For example, `"beta_*"` selects labels starting with `beta_`, and `"m.*.2"` selects the second column of a matrix named `m`. Every other character matches literally. Matching is case-sensitive. Duplicate and overlapping selectors keep each column once in CSV order. An unmatched name or pattern other than `"*"`, multiple stars in a selector, or a selection with no retained columns raises `CsvException`.
+
+Selection applies to both sampling and saved warmup. Access a partial variable by its exact labels. In the example, `selected.variable("beta")` would throw `CsvException` because the second coefficient is missing. The same rule applies to per-chain structured views.
+
+The reader validates complete headers and parses every numerical field, including omitted columns. Selection reduces retained draw memory. File-based operations such as standalone generated quantities still read the original complete CSVs through `fit.csvPaths`.
+
 ## Summarize named columns
 
 Use `fit.variable("beta")` for the entire vector and `fit.column("beta.1")` for its first coefficient. The latter accepts exact CSV labels, including tuple and complex components. Its `.draws` slice pools iterations in fit order and `.byChain` retains the chain boundaries. Both borrow the fit's numerical storage.
 
-`foreach (c; fit.columns)` visits each model coefficient once in CSV order. To include sampler columns such as `lp__`, use `fit.columns(DrawPhase.sampling, true)`. To summarize saved warmup, use `fit.columns(DrawPhase.warmup)`.
+`foreach (c; fit.columns)` visits model draws, including `lp__`, in CSV order. To include sampler diagnostics such as `energy__`, use `fit.columns(DrawPhase.sampling, true)`. To summarize saved warmup, use `fit.columns(DrawPhase.warmup)`.
 
 Run the [Phobos column summary example](../examples/column-summary/app.d) from the repository root. Supply one or more chain CSVs from the same fit.
 
@@ -56,6 +94,7 @@ The two hand-authored chains contain `beta.1` traces [5, 7] and [1, 3]. The exam
 
 ```csv
 column,mean,sd,q05,median,q95
+lp__,0,0,0,0,0
 beta.1,4,2.5819889,1.3,4,6.7
 beta.2,2,0,2,2,2
 ```
