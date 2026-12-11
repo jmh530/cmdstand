@@ -1,9 +1,8 @@
 /// Posterior variables across chains in a sampling fit.
 module cmdstan.posterior;
 
-import cmdstan.csv : CsvException, DrawView;
+import cmdstan.csv : CsvException, DrawView, isSamplerColumn;
 import cmdstan.sampling : SampleFit;
-import std.algorithm : endsWith;
 import std.exception : enforce;
 
 /// Select retained sampling draws (the default) or saved warmup draws.
@@ -56,7 +55,8 @@ unittest
 /++ Params:
         fit = Sampling fit to inspect.
         phase = Sampling by default, or saved warmup.
-        includeSampler = Include labels ending in __, such as lp__, when true.
+        includeSampler = Include sampler diagnostics such as energy__ when true.
+            The log density lp__ is a model draw.
     Returns: A lazy forward range of named scalar columns in CSV header order.
         An empty fit yields an empty range. The range keeps the fit storage alive.
 +/
@@ -64,7 +64,7 @@ auto columns(const SampleFit fit, DrawPhase phase = DrawPhase.sampling, bool inc
 {
     import std.algorithm.iteration : filter, map;
     const(string)[] labels = fit.chainCount ? fit.chain(0).columnNames : null;
-    return labels.filter!(name => includeSampler || !name.endsWith("__"))
+    return labels.filter!(name => includeSampler || !isSamplerColumn(name))
                  .map!(name => fit.column(name, phase));
 }
 
@@ -73,8 +73,20 @@ unittest
 {
     import cmdstan.sampling : readSampleFit;
     auto fit = readSampleFit("tests/fixtures/matrix.csv");
-    assert(fit.columns.front.name == "m.1.1");
-    assert(fit.columns(DrawPhase.sampling, true).front.name == "lp__");
+    assert(fit.columns.front.name == "lp__");
+    auto paths = ["tests/fixtures/bernoulli-2.39.0.csv"];
+    auto full = readSampleFit(paths);
+    assert(full.variableNames == ["lp__", "theta"]);
+    import std.algorithm : equal, map;
+    assert(full.columns.map!(c => c.name).equal(["lp__", "theta"]));
+    assert(full.columns(DrawPhase.sampling, true).map!(c => c.name).equal(full.chain(0).columnNames));
+    auto model = readSampleFit(paths, ["*"], []);
+    assert(model.chain(0).columnNames == ["lp__", "theta"]);
+    auto diagnostics = readSampleFit(paths, []);
+    assert(diagnostics.chain(0).columnNames == full.samplerColumnNames);
+    assert(diagnostics.variableNames.length == 0 && diagnostics.columns.empty);
+    auto theta = readSampleFit(paths, ["theta"]);
+    assert(theta.variableNames == ["theta"] && theta.samplerColumnNames == full.samplerColumnNames);
 }
 
 /// One draw of a dense variable. Rank -1 means the extents are known at runtime.
@@ -347,7 +359,7 @@ string[] variableNames(const SampleFit fit) @safe
         {
             auto split = label.indexOfAny(".:");
             auto name = split < 0 ? label : label[0 .. split];
-            if (!name.endsWith("__") && name !in seen)
+            if (!isSamplerColumn(name) && name !in seen)
             {
                 result ~= name;
                 seen[name] = true;
@@ -358,7 +370,7 @@ string[] variableNames(const SampleFit fit) @safe
 
 /++ Params:
         fit = Sampling fit to inspect.
-    Returns: Exact column labels ending in __, such as lp__ and energy__,
+    Returns: Sampler diagnostic labels such as energy__, excluding lp__,
         in header order. Returns an empty array for an empty fit.
 +/
 string[] samplerColumnNames(const SampleFit fit) @safe
@@ -366,7 +378,7 @@ string[] samplerColumnNames(const SampleFit fit) @safe
     string[] result;
     if (fit.chainCount)
         foreach (label; fit.chain(0).columnNames)
-            if (label.endsWith("__")) result ~= label;
+            if (isSamplerColumn(label)) result ~= label;
     return result;
 }
 
@@ -392,10 +404,13 @@ unittest
     write(b, config ~ "# id = 2\n" ~ names ~ "0,11,2,3,4,5\n0,12,7,8,9,10\n" ~
         "# Elapsed Time: 0.125 seconds (Warm-up)\n# 0.25 seconds (Sampling)\n# 0.375 seconds (Total)\n");
     auto fit = readSampleFit(b, a);
+    auto selected = readSampleFit([b, a], ["z", "t:2"]);
+    assert(selected.chain(1).columnNames == ["z.real", "z.imag", "t:2"]);
+    assert(selected.column("t:2").draws == fit.column("t:2").draws);
     remove(a);
     remove(b);
     import std.algorithm : equal, map;
-    assert(fit.columns.map!(c => c.name).equal(["x", "z.real", "z.imag", "t:1", "t:2"]));
+    assert(fit.columns.map!(c => c.name).equal(["lp__", "x", "z.real", "z.imag", "t:1", "t:2"]));
     assert(fit.column("x").draws == [11, 12, 1, 6]);
     foreach (c; fit.columns)
         foreach (i; 0 .. fit.chainCount)
@@ -415,8 +430,8 @@ unittest
     assert(warm.draws.length == 0 && warm.byChain[1].length == 0);
     assertThrown!CsvException(warm.element(0));
 
-    assert(fit.variableNames == ["x", "z", "t"]);
-    assert(fit.samplerColumnNames == ["lp__"]);
+    assert(fit.variableNames == ["lp__", "x", "z", "t"]);
+    assert(fit.samplerColumnNames.length == 0);
     assertThrown!CsvException(fit.variable("absent"));
     assertThrown!CsvException(fit.variable("z"));
     assertThrown!CsvException(fit.variable("t"));

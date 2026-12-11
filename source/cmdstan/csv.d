@@ -133,6 +133,72 @@ struct ChainMetadata
     Nullable!uint maxDepth;
 }
 
+// CmdStan reports the log density alongside diagnostics, but it is a draw.
+package(cmdstan) bool isSamplerColumn(string label) @safe
+{
+    return label != "lp__" && label.endsWith("__");
+}
+
+// Compile selectors once per import. Exact lookups stay constant-time even
+// when the caller supplies a long list of individual coefficients.
+private struct ColumnFilter
+{
+    private struct Pattern
+    {
+        string prefix, suffix;
+        bool found;
+    }
+
+    private bool[string] exact;
+    private Pattern[] patterns;
+    private bool all;
+
+    this(const(string)[] selectors)
+    {
+        foreach (selector; selectors)
+        {
+            auto star = selector.indexOf('*');
+            if (star < 0)
+                exact[selector] = false;
+            else if (selector == "*")
+                all = true;
+            else
+            {
+                auto suffix = selector[star + 1 .. $];
+                enforce!CsvException(suffix.indexOf('*') < 0, "Expected at most one * in " ~ selector);
+                patterns ~= Pattern(selector[0 .. star], suffix);
+            }
+        }
+    }
+
+    bool matches(string label, string base)
+    {
+        auto byLabel = label in exact;
+        auto byBase = base in exact;
+        if (byLabel) *byLabel = true;
+        if (byBase) *byBase = true;
+        bool keep = all || byLabel || byBase;
+        foreach (ref pattern; patterns)
+        {
+            if (label.length >= pattern.prefix.length + pattern.suffix.length &&
+                label.startsWith(pattern.prefix) && label.endsWith(pattern.suffix))
+            {
+                pattern.found = true;
+                keep = true;
+            }
+        }
+        return keep;
+    }
+
+    void validate() const
+    {
+        foreach (name, found; exact)
+            enforce!CsvException(found, "Unknown CSV variable or column " ~ name);
+        foreach (pattern; patterns)
+            enforce!CsvException(pattern.found, "No CSV column matches " ~ pattern.prefix ~ "*" ~ pattern.suffix);
+    }
+}
+
 /// Draws for one chain. A fit shares packed phase buffers across chain descriptors.
 struct ChainDraws
 {
@@ -140,6 +206,51 @@ struct ChainDraws
     private size_t[string] indices;
     private double[] posterior, warmup;
     private size_t chainIndex, chains = 1;
+    private bool[string] incomplete;
+
+    // Resolve the selection once before allocating either phase. The map
+    // uses size_t.max for omitted input columns and is shared by all files.
+    package(cmdstan) size_t[] selectColumns(const(string)[] variables, const(string)[] samplerColumns)
+    {
+        import std.string : indexOfAny;
+
+        auto model = ColumnFilter(variables);
+        auto sampler = ColumnFilter(samplerColumns);
+        size_t[string] nextIndex;
+        auto source = names;
+        names = null;
+        indices = null;
+        auto destinations = new size_t[source.length];
+        foreach (i, label; source)
+        {
+            auto split = label.indexOfAny(".:");
+            auto base = split < 0 ? label : label[0 .. split];
+            bool keep = isSamplerColumn(label) ? sampler.matches(label, label) : model.matches(label, base);
+            // A skipped coefficient or a gap in the original block rules out
+            // dense access, even if the surviving labels look complete.
+            if (split >= 0)
+            {
+                if (auto next = base in nextIndex)
+                {
+                    if (keep ? *next != i : *next != size_t.max)
+                        incomplete[base] = true;
+                }
+                nextIndex[base] = keep ? i + 1 : size_t.max;
+            }
+            if (!keep)
+            {
+                destinations[i] = size_t.max;
+                continue;
+            }
+            destinations[i] = names.length;
+            indices[label] = names.length;
+            names ~= label;
+        }
+        model.validate();
+        sampler.validate();
+        enforce!CsvException(names.length, "Selection retained no columns");
+        return destinations;
+    }
 
     package(cmdstan) void reserve(size_t totalChains)
     {
@@ -154,6 +265,9 @@ struct ChainDraws
 
     package(cmdstan) void share(ref ChainDraws first, size_t ordinal)
     {
+        names = first.names;
+        indices = first.indices;
+        incomplete = first.incomplete;
         chains = first.chains;
         chainIndex = ordinal;
         posterior = first.posterior;
@@ -162,6 +276,7 @@ struct ChainDraws
 
     package(cmdstan) DrawView pooledVariable(string name, bool warming) const @safe
     {
+        enforce!CsvException(name !in incomplete, "Partially selected variable " ~ name);
         return denseView(names, name, warming ? warmup : posterior,
                          chains * (warming ? savedWarmup : savedSamples));
     }
@@ -176,7 +291,7 @@ struct ChainDraws
     package(cmdstan) SampleLayout layout;
     package(cmdstan) string recordedSeed;
 
-    /// Returns: Original scalar column labels, in file order.
+    /// Returns: Retained scalar column labels in original file order.
     @property const(string)[] columnNames() const @safe pure nothrow { return names; }
     /// Returns: Configuration, adaptation, and timing comments, in file order.
     @property const(string)[] comments() const @safe pure nothrow { return annotations; }
@@ -277,6 +392,7 @@ struct ChainDraws
 
     private DrawView view(string name, const(double)[] buffer, size_t count) const @safe
     {
+        enforce!CsvException(name !in incomplete, "Partially selected variable " ~ name);
         auto pooled = denseView(names, name, buffer, count * chains);
         if (chains == 1) return pooled;
         auto shape = pooled.extents.dup;
@@ -468,13 +584,15 @@ unittest
 }
 
 package(cmdstan) ChainDraws readChain(File input, string path, ulong bytes,
-                                     scope void delegate(ref ChainDraws) prepare = null)
+                                     scope const(size_t)[] delegate(ref ChainDraws) prepare = null)
 {
     auto locale = numericLocale();
     enforce!CsvException(locale !is null, "Could not create C numeric locale");
     scope (exit) freeLocale(locale);
     ChainDraws chain;
     size_t lineNumber, row;
+    const(string)[] sourceNames;
+    const(size_t)[] destinations;
     string[string] settings;
     bool inOutput, inTiming, sawBoundary;
 
@@ -555,8 +673,9 @@ package(cmdstan) ChainDraws readChain(File input, string path, ulong bytes,
                   "declared draws exceed file size");
             check(chain.savedSamples <= size_t.max / double.sizeof / width &&
                   chain.savedWarmup <= size_t.max / double.sizeof / width, "draw buffer too large");
+            sourceNames = chain.names;
             if (prepare is null) chain.reserve(1);
-            else prepare(chain);
+            else destinations = prepare(chain);
             continue;
         }
         bool warming = row < chain.savedWarmup;
@@ -567,7 +686,7 @@ package(cmdstan) ChainDraws readChain(File input, string path, ulong bytes,
         size_t col;
         foreach (field; line.splitter(','))
         {
-            check(col < chain.names.length, "extra column");
+            check(col < sourceNames.length, "extra column");
             auto token = field.strip;
             double value;
             try
@@ -576,11 +695,14 @@ package(cmdstan) ChainDraws readChain(File input, string path, ulong bytes,
             }
             catch (Exception)
             {
-                throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid value for " ~ chain.names[col]);
+                throw new CsvException(path ~ "(" ~ lineNumber.to!string ~ "): invalid value for " ~ sourceNames[col]);
             }
-            target[(col++ * chain.chains + chain.chainIndex) * count + index] = value;
+            auto destination = destinations.length ? destinations[col] : col;
+            ++col;
+            if (destination != size_t.max)
+                target[(destination * chain.chains + chain.chainIndex) * count + index] = value;
         }
-        check(col == chain.names.length, "missing column");
+        check(col == sourceNames.length, "missing column");
         ++row;
     }
     check(chain.names.length != 0, "missing header");

@@ -454,19 +454,35 @@ struct SampleFit
     +/
     const(ChainDraws) chain(size_t index) const @safe { return draws[index]; }
 
-    private ChainDraws readNext(string path, size_t total)
+    private struct Selection
+    {
+        const(string)[] variables, samplerColumns, header;
+        size_t[] destinations;
+    }
+
+    private ChainDraws readNext(string path, size_t total, Selection* selection = null)
     {
         auto file = File(path, "rb");
         return readChain(file, path, file.size, (ref ChainDraws next) {
-            if (!draws.length) next.reserve(total);
+            if (!draws.length)
+            {
+                if (selection)
+                {
+                    selection.header = next.columnNames;
+                    selection.destinations = next.selectColumns(selection.variables, selection.samplerColumns);
+                }
+                next.reserve(total);
+            }
             else
             {
                 ref first = draws[0];
-                enforce!SamplingException(first.columnNames == next.columnNames &&
+                auto expected = selection ? selection.header : first.columnNames;
+                enforce!SamplingException(expected == next.columnNames &&
                     first.sampleCount == next.sampleCount && first.warmupCount == next.warmupCount,
                     "Inconsistent chain dimensions or columns in " ~ path);
                 next.share(first, draws.length);
             }
+            return selection ? selection.destinations : null;
         });
     }
 }
@@ -480,11 +496,154 @@ struct SampleFit
         A common recorded seed is exposed through seed, otherwise seed is zero.
         The caller owns the input files. In-memory analysis can continue after
         removing them. Keep them at their original paths for generated quantities.
-    Throws: SamplingException for empty input, invalid seed metadata, or
+    Throws: SamplingException for empty input, an empty path, invalid seed metadata, or
         incompatible chains. CsvException or an I/O exception for invalid
         or unreadable sampling CSVs.
 +/
 SampleFit readSampleFit(const(string)[] csvPaths...)
+{
+    return importSampleFit(csvPaths, null);
+}
+
+///
+unittest
+{
+    auto fit = readSampleFit("tests/fixtures/matrix.csv");
+    assert(fit.chainCount == 1 && fit.chain(0).chainId == 7);
+    assert(fit.chain(0).variable("m").series(1, 2) == [23, 123]);
+}
+
+/++ Params:
+        csvPaths = Sampling CSVs in fit order, one path per chain.
+        variables = Model base names or exact CSV labels with one-based indices.
+            This group includes the log density lp__.
+            A single * matches any sequence within a full label. Use ["*"] for
+            all model columns or [] for none.
+        samplerColumns = Diagnostic labels ending in __, excluding lp__. The same wildcard
+            rules apply. Defaults to all such columns. Pass [] to omit them.
+    Returns: A fit owning the selected sampling and warmup draws in header order.
+        The reader validates every field and retains the original file paths.
+        Use column for partially selected variables. Structured access requires
+        all their coefficients.
+    Throws: CsvException for invalid selectors, an empty output header or malformed
+        CSV. SamplingException for an empty path list, empty path or incompatible chains.
+        File errors propagate from Phobos.
++/
+SampleFit readSampleFit(const(string)[] csvPaths, const(string)[] variables,
+                        const(string)[] samplerColumns = ["*"])
+{
+    auto selection = SampleFit.Selection(variables, samplerColumns);
+    return importSampleFit(csvPaths, &selection);
+}
+
+///
+unittest
+{
+    import cmdstan.posterior : column;
+    auto fit = readSampleFit(["tests/fixtures/matrix.csv"], ["m.2.3"]);
+    assert(fit.chain(0).columnNames == ["m.2.3"]);
+    assert(fit.column("m.2.3").draws == [23, 123]);
+}
+
+/++ Params:
+        csvPath = Path to one sampling CSV.
+        variables = Model names, exact CSV labels or single-star patterns.
+            Use ["*"] for all model draws, including lp__, or [] for none.
+        samplerColumns = Diagnostic labels or single-star patterns. Defaults
+            to all sampler diagnostics. Pass [] to omit them.
+    Returns: A single-chain fit owning the selected sampling and warmup draws
+        in header order, equivalent to passing an array containing csvPath.
+    Throws: SamplingException for an empty path or invalid seed metadata.
+        CsvException for invalid selectors, no retained columns or malformed
+        CSV. File errors propagate from Phobos.
++/
+SampleFit readSampleFit(string csvPath, const(string)[] variables,
+                        const(string)[] samplerColumns = ["*"])
+{
+    return readSampleFit([csvPath], variables, samplerColumns);
+}
+
+///
+unittest
+{
+    import cmdstan.posterior : samplerColumnNames, variableNames;
+    auto path = "tests/fixtures/bernoulli-2.39.0.csv";
+    auto diagnostics = readSampleFit(path, []);
+    assert(diagnostics.chainCount == 1 && diagnostics.variableNames.length == 0);
+    assert(diagnostics.chain(0).columnNames == readSampleFit([path], []).chain(0).columnNames);
+    auto selected = readSampleFit(path, ["theta"], ["energy__"]);
+    assert(selected.variableNames == ["theta"] && selected.samplerColumnNames == ["energy__"]);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    assertThrown!SamplingException(readSampleFit(""));
+    assertThrown!SamplingException(readSampleFit("", ["theta"]));
+    assertThrown!SamplingException(readSampleFit("tests/fixtures/bernoulli-2.39.0.csv", ""));
+}
+
+unittest
+{
+    import cmdstan.csv : CsvException;
+    import cmdstan.posterior : column, variable, DrawPhase;
+    import std.exception : assertThrown;
+    import std.file : readText, write;
+    import std.string : replace;
+
+    auto directory = newDirectory(null, "selected-fit-");
+    scope (exit) rmdirRecurse(directory);
+    auto a = buildPath(directory, "a.csv");
+    auto b = buildPath(directory, "b.csv");
+    auto first = "# model = matrix_model\n# seed = 12\n" ~ readText("tests/fixtures/matrix.csv");
+    auto second = first.replace("id = 7", "id = 2").replace("seed = 12", "seed = 14")
+                       .replace("123", "456").replace("-23", "-56");
+    write(a, first);
+    write(b, second);
+    const paths = [b, a];
+    auto full = readSampleFit(paths);
+    auto fit = readSampleFit(paths, ["m.2.3", "m.1.1", "m.2.3"]);
+    assert(fit.csvPaths == paths && fit.seed == 0);
+    assert(fit.chain(0).columnNames == ["m.1.1", "m.2.3"]);
+    assert(fit.column("m.2.3").draws == [23, 456, 23, 123]);
+    assert(fit.column("m.2.3", DrawPhase.warmup).draws == [-56, -23]);
+    foreach (label; fit.chain(0).columnNames)
+        foreach (phase; [DrawPhase.sampling, DrawPhase.warmup])
+            assert(fit.column(label, phase).draws == full.column(label, phase).draws);
+    assertThrown!CsvException(fit.column("m.1.2"));
+    auto prefix = readSampleFit(paths, ["m.1.1"]);
+    assertThrown!CsvException(prefix.variable("m"));
+    assertThrown!CsvException(prefix.chain(1).variable("m"));
+    assertThrown!CsvException(prefix.chain(1).warmupVariable("m"));
+    auto matrix = readSampleFit(paths, ["m", "m.1.1"]);
+    assert(matrix.variable!2("m").storage == full.variable!2("m").storage);
+    assert(readSampleFit(paths, ["lp__"], []).chain(0).columnNames == ["lp__"]);
+    assert(readSampleFit(paths, ["*"], []).variable("m").storage == full.variable("m").storage);
+    auto subset = readSampleFit(paths, ["m.*.2", "m.1.2"], []);
+    assert(subset.chain(0).columnNames == ["m.1.2", "m.2.2"]);
+    assert(subset.column("m.2.2").draws == full.column("m.2.2").draws);
+    assertThrown!CsvException(subset.variable("m"));
+    assertThrown!CsvException(readSampleFit(paths, [], []));
+    assertThrown!CsvException(readSampleFit(paths, ["m**"]));
+    assertThrown!CsvException(readSampleFit(paths, ["x*"]));
+    assertThrown!CsvException(readSampleFit(paths, ["m"], ["energy__"]));
+    assertThrown!CsvException(readSampleFit(paths, [], ["lp__"]));
+    assertThrown!CsvException(readSampleFit(paths, ["missing"]));
+    assertThrown!CsvException(readSampleFit(paths, ["m.1"]));
+    write(a, first.replace("m.2.2", "other"));
+    assertThrown!SamplingException(readSampleFit(paths, ["m.1.1"]));
+    write(a, first.replace(",22,", ",bad,"));
+    assertThrown!CsvException(readSampleFit(paths, ["m.1.1"]));
+    write(a, first.replace(",22,", ","));
+    assertThrown!CsvException(readSampleFit(paths, ["m.1.1"]));
+    write(a, first.replace("lp__", "scalar"));
+    assertThrown!CsvException(readSampleFit([a], []));
+    // Dropping an unrelated column must not repair a noncontiguous source block.
+    write(a, first.replace("lp__,m.1.1,m.2.1", "m.1.1,other,m.2.1"));
+    assertThrown!CsvException(readSampleFit([a], ["m"]).variable("m"));
+}
+
+private SampleFit importSampleFit(const(string)[] csvPaths, SampleFit.Selection* selection)
 {
     import std.conv : ConvException;
     enforce!SamplingException(csvPaths.length, "Expected at least one sampling CSV");
@@ -492,7 +651,8 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
     bool[uint] seen;
     foreach (path; csvPaths)
     {
-        auto chain = fit.readNext(path, csvPaths.length);
+        enforce!SamplingException(path.length, "Expected a nonempty sampling CSV path");
+        auto chain = fit.readNext(path, csvPaths.length, selection);
         if (chain.nativeChainCount > 1) chain.id = nativeChainId(chain, path);
         if (csvPaths.length > 1)
         {
@@ -515,14 +675,6 @@ SampleFit readSampleFit(const(string)[] csvPaths...)
         fit.sourceFiles ~= fullPath(path);
     }
     return fit;
-}
-
-///
-unittest
-{
-    auto fit = readSampleFit("tests/fixtures/matrix.csv");
-    assert(fit.chainCount == 1 && fit.chain(0).chainId == 7);
-    assert(fit.chain(0).variable("m").series(1, 2) == [23, 123]);
 }
 
 version (Windows) unittest

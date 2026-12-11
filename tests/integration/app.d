@@ -959,6 +959,9 @@ void main(string[] args)
         }
     }
     auto importedFixedFit = readSampleFit(fixedCsv);
+    auto selected = readSampleFit([fixedCsv], ["A.1.1.1", "m"]);
+    assert(selected.column("A.1.1.1").draws == importedFixedFit.column("A.1.1.1").draws);
+    assert(selected.variable("m").storage == importedFixedFit.variable("m").storage);
     auto allMatrices = importedFixedFit.variable("A");
     assert(allMatrices.shape == [1, 2, 2, 3, 4]);
     if (args.length == 3)
@@ -1062,7 +1065,11 @@ private void checkGeneratedQuantities(CmdStan stan, SampleFit fit, SampleFit tra
     assert(fit.csvPaths.length == 2);
     auto reversed = readSampleFit(fit.csvPaths[1], fit.csvPaths[0]);
     options.run.outputDir = buildPath(referenceParent.length ? referenceParent : root, "predictions, retained");
-    auto prediction = model.generateQuantities(Prediction(20), reversed, options);
+    auto diagnosticsOnly = readSampleFit(reversed.csvPaths, [], ["divergent__", "energy*"]);
+    assert(diagnosticsOnly.variableNames.length == 0);
+    assert(diagnosticsOnly.samplerColumnNames == ["divergent__", "energy__"]);
+    assert(diagnosticsOnly.samplerDiagnostics().totalDivergences == reversed.samplerDiagnostics().totalDivergences);
+    auto prediction = model.generateQuantities(Prediction(20), diagnosticsOnly, options);
     auto imported = readGeneratedQuantities(prediction.artifacts.csvFiles);
     options.run.outputDir = null;
     auto repeat = model.generateQuantities(Prediction(20), reversed.csvPaths, options);
