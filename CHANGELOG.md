@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Use `fit.column(label)` to borrow a pooled scalar trace by its exact CSV label. Iterate `fit.columns` to summarize model coefficients in file order. [Column summary example](docs/draws.md#summarize-named-columns)
+
 ## v0.2.0
 
 - Sampling fits pack each phase by scalar column, chain and saved iteration. Replace fit-level `series(indices)` with `element(indices).byChain` and `combinedSeries(indices)` with `element(indices).draws`. For a scalar, `variable!0(name).draws` returns the pooled read-only slice. Checked matrix variables support iteration over borrowed matrices in Phobos and Mir. [Draw examples](docs/draws.md#select-a-variable-across-chains)

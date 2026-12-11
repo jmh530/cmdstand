@@ -14,6 +14,8 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 
 ## Delivered since the baseline
 
+- Fit-level named columns expose pooled and per-chain scalar traces for analysis. The [summary example](examples/column-summary/app.d) computes one row per coefficient with Phobos.
+
 - PR #19 added upstream syntax checking and model metadata inspection.
 - PR #20 added HMC tuning, fixed-parameter sampling, chain-specific progress and timeouts.
 - PR #21 added phase-aware fit-level variable views, explicit chain combination, per-chain metadata and timing, and structured HMC diagnostics over retained draws.

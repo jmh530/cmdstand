@@ -37,6 +37,8 @@ jobs:
       - run: dub build --root=examples/bernoulli --skip-registry=all
       - run: dub build --root=examples/inference-methods --skip-registry=all
       - run: dub build --root=examples/hierarchical-logistic --skip-registry=all
+      - run: dub test --root=examples/column-summary --skip-registry=all
+      - run: dub build --root=examples/column-summary --skip-registry=all
 
   mir:
     strategy: *compiler-matrix

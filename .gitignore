@@ -12,6 +12,8 @@ __test__*
 /cmdstand-test-*
 /examples/bernoulli/bernoulli-demo
 /examples/draws/draw-traces
+/examples/column-summary/column-summary
+/examples/column-summary/column-summary-test-application
 /examples/mir-draws/mir-draw-traces
 /examples/mir-regression/mir-regression
 /mir/cmdstand-mir-test-library

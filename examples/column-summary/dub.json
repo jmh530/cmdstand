@@ -1,0 +1,8 @@
+{
+    "name": "column-summary",
+    "dependencies": {"cmdstand": {"path": "../.."}},
+    "targetType": "executable",
+    "sourcePaths": ["source"],
+    "sourceFiles": ["app.d"],
+    "mainSourceFile": "app.d"
+}

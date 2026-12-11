@@ -40,6 +40,26 @@ auto warmup = fit.chain(1).warmupColumn("theta");
 
 You can also pass an array of paths. For multiple files the reader checks distinct recorded chain IDs (including zero), the model name, column names and order, sampler algorithm and engine, iteration counts, thinning, and warmup retention. For native multi-chain runs, CmdStan records the starting ID in every header. Keep the original output filenames so the importer can identify each chain, even when you pass a subset or change the order. Choose files from the same analysis: two runs on different data can have identical headers. The fit owns its draws and leaves the CSVs in place. Its `seed` is the common recorded seed, or zero when seeds differ or are missing.
 
+## Summarize named columns
+
+Use `fit.variable("beta")` for the entire vector and `fit.column("beta.1")` for its first coefficient. The latter accepts exact CSV labels, including tuple and complex components. Its `.draws` slice pools iterations in fit order and `.byChain` retains the chain boundaries. Both borrow the fit's numerical storage.
+
+`foreach (c; fit.columns)` visits each model coefficient once in CSV order. To include sampler columns such as `lp__`, use `fit.columns(DrawPhase.sampling, true)`. To summarize saved warmup, use `fit.columns(DrawPhase.warmup)`.
+
+Run the [Phobos column summary example](../examples/column-summary/app.d) from the repository root. Supply one or more chain CSVs from the same fit.
+
+```sh
+dub run --quiet --root=examples/column-summary -- examples/column-summary/chain-5.csv examples/column-summary/chain-2.csv
+```
+
+The two hand-authored chains contain `beta.1` traces [5, 7] and [1, 3]. The example prints one row per coefficient, using the sample standard deviation and linearly interpolated percentiles. It sorts values in a reusable workspace. A singleton has undefined sample standard deviation. An empty column or one containing nonfinite values yields NaN statistics.
+
+```csv
+column,mean,sd,q05,median,q95
+beta.1,4,2.5819889,1.3,4,6.7
+beta.2,2,0,2,2,2
+```
+
 ## Analyze and plot a chain
 
 The [draw traces example](../examples/draws/app.d) follows a scalar parameter through a chain and computes a second trace by taking the determinant of a 2×2 matrix at each saved draw. From the repository root, run:
