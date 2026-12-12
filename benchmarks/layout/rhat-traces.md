@@ -51,3 +51,42 @@ $dstanSource = 'C:/Users/ss4jo/Documents/Github/dstan/source'
 & $compiler -O3 -release -boundscheck=on -i -Isource "-I$dstanSource" '-of=.dub/rhat-traces.exe' benchmarks/layout/rhat_traces.d
 & ./.dub/rhat-traces.exe .dub/rhat-fixtures
 ```
+
+## Bulk ESS
+
+The same driver checks `essBulk` through the actual CmdStanD and DStan column accessors. Bulk-ESS measurements used the DStan result module at `f08ba965f6cc1830f9293819b58e703f87b4c0f6`. Generate the bulk-ESS fixtures with the pinned R package, and compile both versions of the driver from the same checkout. The direct-only build uses the benchmark version flag to disable the FFT switch. All other compiler flags and the fixture directory are shared.
+
+```sh
+Rscript benchmarks/layout/rhat_reference.R .dub/ess-fixtures --ess
+```
+
+```powershell
+$compiler = 'C:/Program Files/LDC 1.43/bin/ldc2.exe'
+$dstanSource = 'C:/Users/ss4jo/Documents/Github/dstan/source'
+$flags = @('-O3', '-release', '-boundscheck=on', '-i', '-Isource', "-I$dstanSource")
+& $compiler @flags '-of=.dub/ess-adaptive.exe' benchmarks/layout/rhat_traces.d
+& $compiler @flags --d-version=CmdStanDBenchmarkDirectEss '-of=.dub/ess-direct.exe' benchmarks/layout/rhat_traces.d
+& ./.dub/ess-direct.exe .dub/ess-fixtures --ess
+& ./.dub/ess-adaptive.exe .dub/ess-fixtures --ess
+```
+
+The reference is `posterior::ess_bulk()` from posterior 1.5.0. Seven columns exercise independent normal draws, an AR(1) process with coefficient 0.995, steady drift, an antithetic AR(1) with coefficient −0.9, ties, constant input, and one constant chain. The fixtures include saved warmup and odd iteration counts. Both owners agreed with all 49 reference entries at lengths 6, 9, 128, 129, 2,048, 2,051 and 16,384, including undefined values. The five-draw fixture checks the explicit minimum of three iterations per split. [Reference algorithm](https://github.com/stan-dev/posterior/blob/v1.5.0/R/convergence.R)
+
+The calculation centers each split independently. Lag covariance uses the split length as its denominator at every lag. Consecutive even/odd lag sums must stay positive to continue, and the contributing pairs are constrained to be nonincreasing. The final even-lag term and the upper bound of S × log10(S) follow posterior's improved estimate for antithetic draws. When the algorithm advances no lag pair, posterior 1.5.0 returns half the retained draw count for otherwise valid input. A constant chain alongside varying chains can yield a finite ESS. For two million alternating binary draws, the first pair sum is slightly negative and ESS is one million. Changing only the second draw from one to zero raises ESS to the cap. The unit suite checks both values against posterior 1.5.0.
+
+### Cost of long positive lag sequences
+
+These Windows measurements used the R-hat environment and optimized build described above. Each entry is the median of five full named-parameter calls on a warm CmdStanD fit with four chains. The commands above reproduce both columns on identical generated fixtures. Ranges in parentheses cover the five trials for each build. Times are milliseconds per parameter.
+
+| Draws per chain | Fixture | Direct only | Adaptive |
+|---:|---|---:|---:|
+| 128 | Independent | 0.039 (0.036–0.058) | 0.041 (0.037–0.065) |
+| 128 | Persistent | 0.055 (0.053–0.070) | 0.064 (0.054–0.076) |
+| 2,048 | Persistent | 6.611 (6.521–6.917) | 2.139 (2.046–2.212) |
+| 16,384 | Independent | 12.338 (12.242–12.564) | 12.479 (12.172–14.838) |
+| 16,384 | Persistent | 101.143 (93.678–130.253) | 19.110 (18.648–19.245) |
+| 16,384 | Drift | 347.033 (343.920–369.335) | 13.597 (12.495–14.678) |
+
+The direct loop stops early for short positive sequences. At lag 64, if a split contains at least 512 draws, the implementation switches to an FFT with enough zero padding for linear autocorrelation. It sums the power spectra across splits and uses one more transform for the pooled lag sums. A near-zero pair is rechecked directly before deciding whether to continue. For the initial pair the implementation sums squared adjacent-score sums and the two endpoints; this preserves precision when successive draws almost cancel. The thresholds are implementation choices tested on one host.
+
+Both paths reuse the ranking workspace. The FFT path additionally retains its Phobos plan, two real arrays, and one complex array sized to the next power of two at or above twice the split length. The buffers are reused across chains and subsequent parameters. Phobos uses float twiddle factors on this toolchain. The largest finite relative difference against R was 5.94e-8 on the FFT-sized fixtures and below 5e-16 on the shorter fixtures. The direct-only build stayed within 1.61e-14 across these cases. The driver uses relative tolerances of 1e-7 and 1e-11 respectively and checks the direct-only build at 1e-11 for all lengths. These observations do not establish a general numerical error bound.

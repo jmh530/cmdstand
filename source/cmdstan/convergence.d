@@ -303,7 +303,9 @@ private double effectiveSize(double[] scores, size_t half, ref Spectrum spectrum
         previous = min(previous, pair);
         sumPairs += previous;
         lag += 2;
-        if (lag == 64 && half >= 512)
+        version (CmdStanDBenchmarkDirectEss) enum useFft = false;
+        else enum useFft = true;
+        if (useFft && lag == 64 && half >= 512)
             covariances = spectrum.compute(scores, half);
         even = rho(lag);
         pair = checkedPair(lag, even + rho(lag + 1));
