@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compute rank-normalized split R-hat directly from a column’s chain traces. Reuse an optional workspace when checking multiple parameters. [R-hat example](docs/draws.md#compute-r-hat)
+
 - `fit.columns` and `fit.variableNames` include the log density `lp__` with the model draws. `fit.samplerColumnNames` lists the other `__` labels.
 
 - Select model and sampler columns independently by name or wildcard when reopening saved sampling chains with `readSampleFit(paths, variables, samplerColumns)`. [Selective loading](docs/draws.md#load-selected-columns)

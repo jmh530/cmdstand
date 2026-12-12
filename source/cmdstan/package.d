@@ -18,6 +18,7 @@
 +/
 module cmdstan;
 
+public import cmdstan.convergence;
 public import cmdstan.csv;
 public import cmdstan.diagnostics;
 public import cmdstan.installation;
