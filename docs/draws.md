@@ -99,6 +99,25 @@ beta.1,4,2.5819889,1.3,4,6.7
 beta.2,2,0,2,2,2
 ```
 
+## Compute R-hat
+
+Use the chain traces for one scalar coefficient. The default column accessor selects sampling draws and excludes saved warmup.
+
+```d
+import cmdstan : column, columns, rhat, RhatWorkspace;
+import std.stdio : writefln;
+
+auto thetaRhat = rhat(fit.column("theta").byChain);
+
+RhatWorkspace work;
+foreach (coefficient; fit.columns)
+    writefln("%s: %.4f", coefficient.name, rhat(coefficient.byChain, work));
+```
+
+The result is the maximum of rank-normalized split R-hat and its folded counterpart. The folded calculation detects differences in scale across chains. Each call uses scratch for one parameter. The workspace overload reuses that scratch for subsequent columns. Ordinary D arrays and strided Phobos ranges work as long as the outer range and each trace have a length and all chains contain the same number of draws.
+
+Fewer than four draws per chain, nonfinite inputs, and constant split values before or after folding give `double.nan`. A single chain can be split to compare its halves. Unequal chain lengths throw an exception.
+
 ## Analyze and plot a chain
 
 The [draw traces example](../examples/draws/app.d) follows a scalar parameter through a chain and computes a second trace by taking the determinant of a 2×2 matrix at each saved draw. From the repository root, run:

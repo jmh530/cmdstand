@@ -14,6 +14,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 
 ## Delivered since the baseline
 
+- Native [rank-normalized split R-hat](docs/draws.md#compute-r-hat) consumes borrowed chain traces and supports reusable per-parameter scratch.
 - [Selective saved-fit import](docs/draws.md#load-selected-columns) supports independent model and sampler selections by name or wildcard.
 
 - Fit-level named columns expose pooled and per-chain scalar traces for analysis. The [summary example](examples/column-summary/app.d) computes one row per coefficient with Phobos.
