@@ -7,3 +7,4 @@
 - Preserve exact upstream fixtures or document hand-authored values. Use non-square deterministic examples for shape and layout changes.
 - Keep the core Phobos-only, including transitive dependencies. Compilation, inference, serialization, result access, summaries and diagnostics must work with the core alone. Keep Mir imports and dependencies in explicitly selected DUB subpackages. Changes to Mir repositories are independent of this release.
 - Track reviewed design and milestone decisions in docs/design.md and ROADMAP.md.
+- Before handing off release notes or tagging, move the release entries in CHANGELOG.md under the target version and verify the exact release commit on remote main. Follow docs/release.md and obtain separate authorization for commits, pushes, tags and publication.

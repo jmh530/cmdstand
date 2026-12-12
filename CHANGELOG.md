@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
 
 - Compute native bulk effective sample size with `essBulk(column.byChain)` and reuse `ConvergenceWorkspace` for R-hat and ESS. [Bulk ESS example](docs/draws.md#compute-bulk-effective-sample-size)
 
