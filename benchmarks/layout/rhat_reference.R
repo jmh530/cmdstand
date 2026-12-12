@@ -1,0 +1,38 @@
+# Rscript benchmarks/layout/rhat_reference.R <empty output directory>
+stopifnot(packageVersion("posterior") == "1.5.0")
+root <- commandArgs(TRUE)[1]
+dir.create(root, recursive = TRUE, showWarnings = FALSE)
+write_case <- function(label, columns) {
+  dir <- file.path(root, label)
+  dir.create(dir, showWarnings = FALSE)
+  n <- nrow(columns[[1]])
+  chains <- ncol(columns[[1]])
+  for (c in seq_len(chains)) {
+    path <- file.path(dir, paste0(c, ".csv"))
+    writeLines(c("# model = trace_fixture", "# method = sample", paste("# id =", c),
+                 paste("# num_samples =", n), "# num_warmup = 1",
+                 "# thin = 1", "# save_warmup = 1",
+                 paste(names(columns), collapse = ","),
+                 paste(rep(999999, length(columns)), collapse = ","),
+                 "# Adaptation terminated"), path)
+    write.table(vapply(columns, function(x) x[, c], numeric(n)), path,
+                append = TRUE, row.names = FALSE, col.names = FALSE, sep = ",")
+  }
+  targets <- intersect(names(columns), c("theta", "scale", "shift", "constant", "binary", "oneflat"))
+  expected <- vapply(columns[targets], posterior::rhat, numeric(1))
+  writeLines(paste(targets, ifelse(is.na(expected), "nan", sprintf("%.17g", expected))),
+             file.path(dir, "expected.txt"))
+}
+for (n in c(3, 8, 9, 2000)) {
+  d <- 0:(n-1)
+  base <- outer(d, 0:3, function(d,c) ((d*239 + c*71) %% 997) %% 17 - 8)
+  if (n == 2000) base <- outer(d, 0:3, function(d,c) ((239*d + 1879*c) %% 8191) + d/8192)
+  spread <- outer(d, 1:4, function(d,c) (d %% 4 - 1.5) * c^2)
+  if (n == 9) spread[5, ] <- 1000
+  columns <- list(lp__ = base, theta = base, scale = spread,
+                  shift = sweep(base, 2, 10*(1:4), "+"), constant = base*0,
+                  binary = outer(d, 1:4, function(d,c) (d+c) %% 2),
+                  oneflat = replace(base, col(base) == 1, 0))
+  if (n == 2000) for (i in 8:100) columns[[paste0("b", i)]] <- base + i
+  write_case(paste0("n", n), columns)
+}
