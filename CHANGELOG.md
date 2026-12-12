@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compute native bulk effective sample size with `essBulk(column.byChain)` and reuse `ConvergenceWorkspace` for R-hat and ESS. [Bulk ESS example](docs/draws.md#compute-bulk-effective-sample-size)
+
 - Compute rank-normalized split R-hat directly from a column’s chain traces. Reuse an optional workspace when checking multiple parameters. [R-hat example](docs/draws.md#compute-r-hat)
 
 - `fit.columns` and `fit.variableNames` include the log density `lp__` with the model draws. `fit.samplerColumnNames` lists the other `__` labels.

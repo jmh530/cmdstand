@@ -1,16 +1,15 @@
 // Standalone benchmark. Compile with the CmdStanD and DStan source paths.
 module rhat_traces;
 
-import cmdstan : column, readSampleFit, rhat, RhatWorkspace;
+import cmdstan : column, readSampleFit, rhat, essBulk, ConvergenceWorkspace;
 import dstan.result : Draws;
-import std.algorithm : map, sort;
+import std.algorithm : map, max, sort;
 import std.array : array, split;
 import std.conv : to;
 import std.datetime.stopwatch : StopWatch;
 import std.exception : enforce;
 import std.file : readText;
-import std.math : isClose, isNaN;
-
+import std.math : abs, isClose, isNaN;
 import std.path : buildPath;
 import std.range : iota;
 import std.stdio : writefln;
@@ -40,9 +39,8 @@ private Draws nativeFixture(string[] paths)
     return Draws(buffer, names, [paths.length, rows, names.length], 1);
 }
 
-private double[string] readReference(string path)
+private double[string] readReference(string path, string[] targets)
 {
-    enum targets = ["theta", "scale", "shift", "constant", "binary", "oneflat"];
     double[string] values;
     foreach (line; path.readText.splitLines)
     {
@@ -61,31 +59,62 @@ private double[string] readReference(string path)
 
 void main(string[] args)
 {
-    enforce(args.length == 2, "Supply the generated fixture root");
-    foreach (n; [3, 8, 9, 2000])
+    version (CmdStanDBenchmarkDirectEss) enum directOnly = true;
+    else enum directOnly = false;
+    const ess = args.length == 3 && args[2] == "--ess";
+    enforce(args.length == 2 || ess, "Supply the generated fixture root and optionally --ess");
+    if (ess) writefln("Bulk ESS autocovariance mode: %s", directOnly ? "direct only" : "adaptive");
+    auto targets = ess ? ["iid", "sticky", "drift", "anti", "ties", "constant", "oneflat"] :
+                         ["theta", "scale", "shift", "constant", "binary", "oneflat"];
+    foreach (n; ess ? [5, 6, 9, 128, 129, 2048, 2051, 16384] : [3, 8, 9, 2000])
     {
-        auto dir = buildPath(args[1], "n" ~ n.to!string);
+        auto dir = buildPath(args[1], (ess ? "ess" : "n") ~ n.to!string);
         auto paths = iota(1, 5).map!(c => buildPath(dir, c.to!string ~ ".csv")).array;
         auto fit = readSampleFit(paths);
         auto native = nativeFixture(paths);
-        RhatWorkspace work;
-        auto packedStat(string name) { return rhat(fit.column(name).byChain, work); }
+        ConvergenceWorkspace work;
+        double evaluate(Chains)(Chains chains) { return ess ? essBulk(chains, work) : rhat(chains, work); }
+        auto packedStat(string name) { return evaluate(fit.column(name).byChain); }
         auto nativeStat(string name)
         {
             auto traces = iota(native.shape[0]).map!(c => native.posteriorColumn(c, name));
-            return rhat(traces, work);
+            return evaluate(traces);
         }
-        foreach (name, expected; readReference(buildPath(dir, "expected.txt")))
+        double maxRelative = 0;
+        foreach (name, expected; readReference(buildPath(dir, "expected.txt"), targets))
         {
             foreach (op; [&packedStat, &nativeStat])
             {
                 auto result = op(name);
-                enforce(n < 4 || isNaN(expected) ? isNaN(result) : isClose(result, expected, 1e-11),
+                const tolerance = ess && !directOnly && n >= 1024 ? 1e-7 : 1e-11;
+                if (!isNaN(expected) && expected != 0)
+                    maxRelative = max(maxRelative, abs(result - expected) / abs(expected));
+                enforce(n < (ess ? 6 : 4) || isNaN(expected) ? isNaN(result) : isClose(result, expected, tolerance),
                         name ~ ": expected " ~ expected.to!string ~ ", got " ~ result.to!string);
             }
         }
-        if (n < 4) writefln("Validated short-chain NaN policy for %s draws/chain", n);
-        else writefln("Validated both owners against R for %s draws/chain", n);
+        if (n < (ess ? 6 : 4)) writefln("Validated short-chain NaN policy for %s draws/chain", n);
+        else writefln("Validated both owners against R for %s draws/chain (max relative error %.3g)", n, maxRelative);
+        if (ess)
+        {
+            if (n != 128 && n != 2048 && n != 16384) continue;
+            foreach (name; ["iid", "sticky", "drift"])
+            {
+                long[5] times;
+                double result;
+                foreach (ref elapsed; times)
+                {
+                    StopWatch timer;
+                    timer.start();
+                    result = packedStat(name);
+                    elapsed = timer.peek.total!"nsecs";
+                }
+                times[].sort;
+                writefln("%s %s: ESS %.8g, median %.3f ms (%.3f-%.3f)", n, name,
+                         result, times[2]/1e6, times[0]/1e6, times[$-1]/1e6);
+            }
+            continue;
+        }
         if (n != 2000) continue;
         // Alternate owners. Each timed call includes selection and gathering.
         long[15][2] times;

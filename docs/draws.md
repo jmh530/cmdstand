@@ -118,6 +118,25 @@ The result is the maximum of rank-normalized split R-hat and its folded counterp
 
 Fewer than four draws per chain, nonfinite inputs, and constant split values before or after folding give `double.nan`. A single chain can be split to compare its halves. Unequal chain lengths throw an exception.
 
+## Compute bulk effective sample size
+
+Use `essBulk` to estimate how many independent draws would carry comparable information about the central part of one scalar posterior. Preserve the chain boundaries with `byChain`. This example reuses scratch for both diagnostics and across model coefficients.
+
+```d
+import cmdstan : columns, ConvergenceWorkspace, essBulk, rhat;
+import std.stdio : writefln;
+
+ConvergenceWorkspace work;
+foreach (coefficient; fit.columns)
+{
+    auto traces = coefficient.byChain;
+    writefln("%s R-hat %.4f, bulk ESS %.1f", coefficient.name,
+             rhat(traces, work), essBulk(traces, work));
+}
+```
+
+Each call ranks the selected parameter independently. Bulk ESS drops the middle draw from each odd-length chain, rank-normalizes the retained draws together, and estimates dependence within split chains. It returns NaN for fewer than six draws per chain, any nonfinite input, or constant retained values. Unequal trace lengths throw. Negative autocorrelation can produce an estimate larger than the retained draw count. Long, persistent traces use a Phobos FFT to calculate autocovariances. [Reference validation and timings](../benchmarks/layout/rhat-traces.md#bulk-ess)
+
 ## Analyze and plot a chain
 
 The [draw traces example](../examples/draws/app.d) follows a scalar parameter through a chain and computes a second trace by taking the determinant of a 2×2 matrix at each saved draw. From the repository root, run:

@@ -1,6 +1,8 @@
 # Rscript benchmarks/layout/rhat_reference.R <empty output directory>
 stopifnot(packageVersion("posterior") == "1.5.0")
-root <- commandArgs(TRUE)[1]
+args <- commandArgs(TRUE)
+ess <- "--ess" %in% args
+root <- args[1]
 dir.create(root, recursive = TRUE, showWarnings = FALSE)
 write_case <- function(label, columns) {
   dir <- file.path(root, label)
@@ -18,12 +20,28 @@ write_case <- function(label, columns) {
     write.table(vapply(columns, function(x) x[, c], numeric(n)), path,
                 append = TRUE, row.names = FALSE, col.names = FALSE, sep = ",")
   }
-  targets <- intersect(names(columns), c("theta", "scale", "shift", "constant", "binary", "oneflat"))
-  expected <- vapply(columns[targets], posterior::rhat, numeric(1))
+  if (ess) {
+    targets <- setdiff(names(columns), "lp__")
+    expected <- vapply(columns[targets], posterior::ess_bulk, numeric(1))
+  } else {
+    targets <- intersect(names(columns), c("theta", "scale", "shift", "constant", "binary", "oneflat"))
+    expected <- vapply(columns[targets], posterior::rhat, numeric(1))
+  }
   writeLines(paste(targets, ifelse(is.na(expected), "nan", sprintf("%.17g", expected))),
              file.path(dir, "expected.txt"))
 }
-for (n in c(3, 8, 9, 2000)) {
+if (ess) {
+  set.seed(781)
+  for (n in c(5, 6, 9, 128, 129, 2048, 2051, 16384)) {
+    iid <- matrix(round(rnorm(4*n), 8), n, 4)
+    ar <- function(phi) apply(iid, 2, function(x)
+      round(as.numeric(stats::filter(x, phi, method = "recursive")), 8))
+    drift <- outer(seq_len(n), 1:4, function(d,c) d + c)
+    write_case(paste0("ess", n), list(lp__ = iid, iid = iid, sticky = ar(.995),
+               drift = drift, anti = ar(-.9), ties = round(iid),
+               constant = iid*0, oneflat = replace(iid, col(iid) == 1, 0)))
+  }
+} else for (n in c(3, 8, 9, 2000)) {
   d <- 0:(n-1)
   base <- outer(d, 0:3, function(d,c) ((d*239 + c*71) %% 997) %% 17 - 8)
   if (n == 2000) base <- outer(d, 0:3, function(d,c) ((239*d + 1879*c) %% 8191) + d/8192)
