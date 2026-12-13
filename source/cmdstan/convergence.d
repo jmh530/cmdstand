@@ -1,9 +1,8 @@
-/// Rank-normalized convergence diagnostics for one scalar parameter across chains.
+/// Convergence diagnostics for one scalar parameter across chains.
 module cmdstan.convergence;
 
 import std.algorithm : max, sort;
 import std.complex : Complex;
-import std.numeric : Fft;
 import std.exception : enforce;
 import std.math : abs, isFinite, isNaN, sqrt;
 import std.mathspecial : normalDistributionInverse;
@@ -16,7 +15,7 @@ private struct Ranked
     size_t index;
 }
 
-/// Scratch shared by sequential calls to rhat and essBulk. Use one per concurrent call.
+/// Scratch shared by sequential calls to rhat, essBulk and essTail. Use one per concurrent call.
 struct ConvergenceWorkspace
 {
     private Ranked[] pairs;
@@ -25,7 +24,7 @@ struct ConvergenceWorkspace
     @disable this(this);
 }
 
-/// Workspace for R-hat, also usable for bulk ESS.
+/// Workspace for R-hat, also usable for bulk and tail ESS.
 alias RhatWorkspace = ConvergenceWorkspace;
 
 private enum isTraceRange(R) = isInputRange!R && hasLength!R &&
@@ -184,7 +183,7 @@ double essBulk(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
             chains ~= trace;
         }
         const estimate = essBulk(chains, work);
-        assert(isClose(estimate, n == 128 ? 6.4105668266330129 : 6.0920002803940196, 1e-7));
+        assert(isClose(estimate, n == 128 ? 6.4105668266330129 : 6.0920002803940196, 1e-11));
         foreach (ref trace; chains)
             trace = trace[0 .. n/2] ~ 99999.0 ~ trace[n/2 .. $];
         assert(isClose(essBulk(chains, work), estimate, 1e-12));
@@ -204,6 +203,144 @@ double essBulk(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
     assert(isClose(essBulk([trace], work), trace.length * log10(cast(double)trace.length)));
 }
 
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length sampling traces of one scalar in iteration order.
+    Returns: The smaller effective sample size of the indicators for draws at or
+        below the pooled 5th and 95th percentiles. Returns NaN for empty input,
+        fewer than six draws per chain, any nonfinite draw or either indicator
+        being constant across the retained draws.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double essTail(Chains)(Chains chains)
+    if (isTraceRange!Chains)
+{
+    ConvergenceWorkspace workspace;
+    return essTail(chains, workspace);
+}
+
+///
+@safe unittest
+{
+    auto draws = [[0.0, 1, 2, 3, 4, 5]];
+    assert(essTail(draws) == 3);
+}
+
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length sampling traces of one scalar. Both percentiles
+            use all draws with linear interpolation (type 7). Split chains
+            omit the middle iteration of each odd-length chain.
+        workspace = Scratch reused across parameters and diagnostics, including
+            FFT buffers for long, persistent traces. The input remains unchanged.
+    Returns: The same scalar tail ESS and undefined results as the single-argument
+        overload. If one indicator is constant, the other cannot supply a fallback.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double essTail(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
+    if (isTraceRange!Chains)
+{
+    import std.algorithm : min;
+    const n = gather(chains, workspace, 6);
+    if (!n) return double.nan;
+    auto pairs = workspace.pairs;
+    const double[2] cutoffs = [percentile(pairs, 0.05), percentile(pairs, 0.95)];
+    pairs = retainSplits(pairs, n);
+    workspace.scores.length = pairs.length;
+
+    double estimate = double.infinity;
+    foreach (cutoff; cutoffs)
+    {
+        size_t ones;
+        foreach (pair; pairs)
+        {
+            const below = pair.value <= cutoff;
+            workspace.scores[pair.index] = below;
+            ones += below;
+        }
+        if (!ones || ones == pairs.length) return double.nan;
+        const ess = effectiveSize(workspace.scores, n / 2, workspace.spectrum);
+        if (isNaN(ess)) return double.nan;
+        estimate = min(estimate, ess);
+    }
+    return estimate;
+}
+
+///
+@safe unittest
+{
+    import std.algorithm : map;
+    import std.range : stride;
+    auto rows = [[0.0, 99, 1, 99, 2, 99, 3, 99, 4, 99, 5, 99]];
+    ConvergenceWorkspace work;
+    assert(essTail(rows.map!(row => row.stride(2)), work) == 3);
+}
+
+@safe unittest
+{
+    import std.exception : assertThrown;
+    import std.math : isClose;
+    ConvergenceWorkspace work;
+    double[][] empty;
+    assert(essTail(empty, work).isNaN);
+    assert(essTail([[0.0, 1, 2, 3, 4]], work).isNaN);
+    assert(essTail([[1.0, 1, 1, 1, 1, 1]], work).isNaN);
+    // Only the upper indicator is constant.
+    assert(essTail([[0.0, 1, 0, 1, 0, 1]], work).isNaN);
+    foreach (bad; [double.nan, double.infinity, -double.infinity])
+        assert(essTail([[0.0, 1, 2, bad, 3, 4, 5]], work).isNaN);
+    assertThrown(essTail([[0.0], [1.0, 2]], work));
+
+    // The only draw below the lower cutoff can be the omitted middle draw.
+    assert(essTail([[1.0, 2, 3, 0, 4, 5, 6]], work).isNaN);
+    assert(essTail([[1.0f, 2, 3, 4, 5, 6]], work) == 3);
+
+    // posterior 1.5.0 drift fixture, with both direct and FFT autocovariance.
+    foreach (n; [128, 2048])
+    {
+        double[][] chains;
+        foreach (c; 1 .. 5)
+        {
+            auto trace = new double[n];
+            foreach (d, ref z; trace) z = cast(double)(d + 1 + c);
+            chains ~= trace;
+        }
+        const tail = essTail(chains, work);
+        assert(isClose(tail, n == 128 ? 66.617396773803165 : 62.871009468301303, 1e-11));
+        // Refill the same scratch with ranks, then with indicators again.
+        assert(isClose(essBulk(chains, work), n == 128 ? 6.4105668266330129 : 6.0920002803940196, 1e-11));
+        assert(essTail(chains, work) == tail);
+    }
+}
+
+// Select the adjacent order statistics for a type-7 sample quantile.
+// The caller supplies at least six values and an interior probability.
+private double percentile(Ranked[] pairs, double p) @safe
+{
+    import std.algorithm : min, topN;
+    const pos = 1.0 + (pairs.length - 1) * p;
+    const k = cast(size_t)pos - 1;
+    const fraction = pos - (k + 1);
+    topN!"a.value < b.value"(pairs, k);
+    const a = pairs[k].value;
+    if (fraction == 0) return a;
+    auto b = pairs[k + 1].value;
+    foreach (pair; pairs[k + 2 .. $]) b = min(b, pair.value);
+    return a == b ? a : (1 - fraction) * a + fraction * b;
+}
+
+@safe unittest
+{
+    // Six hand-authored draws put the cutoffs a quarter of the way in
+    // from each end. Interpolate equal endpoints without rounding a tie.
+    Ranked[] pairs;
+    foreach (i, value; [8.0, 20, 4, 12, 16, 0]) pairs ~= Ranked(value, i);
+    assert(percentile(pairs, 0.05) == 1);
+    assert(percentile(pairs, 0.95) == 19);
+    foreach (ref pair; pairs) pair.value = double.max;
+    assert(percentile(pairs, 0.95) == double.max);
+}
+
 private struct RankedSplits
 {
     Ranked[] pairs;
@@ -211,9 +348,9 @@ private struct RankedSplits
     double lo, hi;
 }
 
-private RankedSplits prepare(Chains)(Chains chains, ref ConvergenceWorkspace workspace, size_t minimum)
+private size_t gather(Chains)(Chains chains, ref ConvergenceWorkspace workspace, size_t minimum)
 {
-    if (!chains.length) return RankedSplits.init;
+    if (!chains.length) return 0;
     const n = chains.front.length;
     enforce(n <= size_t.max / Ranked.sizeof / chains.length, "Diagnostic workspace too large");
     auto count = n * chains.length;
@@ -235,12 +372,26 @@ private RankedSplits prepare(Chains)(Chains chains, ref ConvergenceWorkspace wor
             ++written;
         }
     }
-    if (n < minimum || !finite) return RankedSplits.init;
+    return n < minimum || !finite ? 0 : n;
+}
 
+private RankedSplits prepare(Chains)(Chains chains, ref ConvergenceWorkspace workspace, size_t minimum)
+{
+    const n = gather(chains, workspace, minimum);
+    if (!n) return RankedSplits.init;
     auto pairs = workspace.pairs;
+    const count = pairs.length;
     pairs.sort!"a.value < b.value";
     const lo = pairs[(count - 1) / 2].value;
     const hi = pairs[count / 2].value;
+    pairs = retainSplits(pairs, n);
+    workspace.scores.length = pairs.length;
+    rankScores(pairs, workspace.scores);
+    return RankedSplits(pairs, n / 2, lo, hi);
+}
+
+private Ranked[] retainSplits(Ranked[] pairs, size_t n) @safe
+{
     const half = n / 2;
     if (n % 2)
     {
@@ -249,15 +400,13 @@ private RankedSplits prepare(Chains)(Chains chains, ref ConvergenceWorkspace wor
         {
             const draw = pair.index % n;
             if (draw == half) continue;
-            // Compact both the sorted entries and their original chain-major indices.
+            // Compact both the entries and their original chain-major indices.
             pair.index -= pair.index / n + (draw > half);
             pairs[kept++] = pair;
         }
         pairs = pairs[0 .. kept];
     }
-    workspace.scores.length = pairs.length;
-    rankScores(pairs, workspace.scores);
-    return RankedSplits(pairs, half, lo, hi);
+    return pairs;
 }
 
 // Center each split trace in place. Pooled within-chain autocovariance at
@@ -288,8 +437,7 @@ private double effectiveSize(double[] scores, size_t half, ref Spectrum spectrum
     // directly, including when the preliminary estimate came from the FFT.
     double checkedPair(size_t lag, double estimate) @safe
     {
-        const tolerance = max(16 * double.epsilon * scores.length,
-                              covariances.length ? 32 * float.epsilon : 0.0);
+        const tolerance = 16 * double.epsilon * scores.length;
         if (abs(estimate) > tolerance) return estimate;
         return directPair(scores, half, lag, variance, varPlus);
     }
@@ -356,36 +504,101 @@ private double directPair(const(double)[] scores, size_t half, size_t lag,
     assert(isClose(directPair(centered, 6, 2, variance, 1), -7.0 / 30));
 }
 
-// Power spectra add across chains. A second forward transform of the real
-// power sum yields the real autocovariance sums scaled by the padded length.
+// Pool the split power spectra before the inverse transform. Use double
+// roots throughout: Phobos Fft's float lookup table can bias the sum of
+// many small lag correlations, especially for binary indicators.
 private struct Spectrum
 {
-    Fft plan;
-    double[] input, power;
-    Complex!double[] output;
+    Complex!double[] roots, buffer;
+    double[] power;
 
-    const(Complex!double)[] compute(const(double)[] scores, size_t half) @trusted
+    const(Complex!double)[] compute(const(double)[] scores, size_t half) @safe
     {
-        // Phobos Fft is @system. Keep all buffers private, disjoint and at the
-        // exact plan length, with enough zero padding for linear correlation.
+        import std.math : cos, PI, sin;
         size_t padded = 1;
         while (padded < 2 * half) padded *= 2;
         enforce(padded <= size_t.max / (Complex!double).sizeof, "FFT workspace too large");
-        if (plan is null || plan.size != padded)
-            plan = new Fft(padded);
-        input.length = padded;
-        power.length = padded;
-        output.length = padded;
-        input[half .. $] = 0;
-        power[] = 0;
-        for (size_t start = 0; start < scores.length; start += half)
+        if (roots.length != padded / 2)
         {
-            input[0 .. half] = scores[start .. start + half];
-            plan.fft(input, output);
-            foreach (i, z; output) power[i] += z.re * z.re + z.im * z.im;
+            roots.length = padded / 2;
+            foreach (i, ref root; roots)
+            {
+                const angle = -2.0 * cast(double)PI * i / padded;
+                root = Complex!double(cos(angle), sin(angle));
+            }
         }
-        plan.fft(power, output);
-        return output;
+        buffer.length = power.length = padded;
+        power[] = 0;
+        // Pack the two halves of each chain as z = x + i*y. The real part
+        // of z[t] * conj(z[t+k]) is x[t]*x[t+k] + y[t]*y[t+k]. Cross terms
+        // stay in the imaginary part, which rho ignores after inversion.
+        assert(scores.length % (2 * half) == 0);
+        for (size_t start = 0; start < scores.length; start += 2 * half)
+        {
+            foreach (i, x; scores[start .. start + half])
+                buffer[i] = Complex!double(x, scores[start + half + i]);
+            buffer[half .. $] = Complex!double(0, 0);
+            transform!false();
+            foreach (i, z; buffer) power[i] += z.re * z.re + z.im * z.im;
+        }
+        foreach (i, x; power) buffer[i] = Complex!double(x, 0);
+        transform!true();
+        return buffer;
+    }
+
+    // Radix-2 decimation in frequency leaves the spectrum in bit-reversed
+    // order. The inverse consumes that order directly. The caller divides
+    // the resulting lag sums by the padded length.
+    private void transform(bool inverse)() @safe
+    {
+        import std.complex : conj;
+        const n = buffer.length;
+        for (size_t step = 1; step < n; step *= 2)
+        {
+            const half = inverse ? step : n / (2 * step);
+            const stride = n / (2 * half);
+            for (size_t base = 0; base < n; base += 2 * half)
+                foreach (j; 0 .. half)
+                {
+                    const a = buffer[base + j];
+                    const b = buffer[base + j + half];
+                    const root = roots[j * stride];
+                    static if (inverse)
+                    {
+                        const t = b * conj(root);
+                        buffer[base + j] = a + t;
+                        buffer[base + j + half] = a - t;
+                    }
+                    else
+                    {
+                        buffer[base + j] = a + b;
+                        buffer[base + j + half] = (a - b) * root;
+                    }
+                }
+        }
+    }
+}
+
+@safe unittest
+{
+    import std.math : isClose;
+    // Check every lag against linear products, including padding, pooling
+    // across splits, and changes in the transform length on reuse.
+    Spectrum spectrum;
+    foreach (half; [7, 8, 513, 512, 7])
+    {
+        const chains = half % 2 ? 1 : 3;
+        auto scores = new double[2 * chains * half];
+        foreach (i, ref x; scores) x = (i * 37 % 101) / 100.0 - 0.4;
+        auto sums = spectrum.compute(scores, half);
+        foreach (lag; 0 .. half)
+        {
+            double expected = 0;
+            foreach (c; 0 .. 2 * chains)
+                foreach (i; lag .. half)
+                    expected += scores[c * half + i] * scores[c * half + i - lag];
+            assert(isClose(sums[lag].re / sums.length, expected, 1e-11, 1e-11));
+        }
     }
 }
 

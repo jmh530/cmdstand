@@ -135,7 +135,24 @@ foreach (coefficient; fit.columns)
 }
 ```
 
-Each call ranks the selected parameter independently. Bulk ESS drops the middle draw from each odd-length chain, rank-normalizes the retained draws together, and estimates dependence within split chains. It returns NaN for fewer than six draws per chain, any nonfinite input, or constant retained values. Unequal trace lengths throw. Negative autocorrelation can produce an estimate larger than the retained draw count. Long, persistent traces use a Phobos FFT to calculate autocovariances. [Reference validation and timings](../benchmarks/layout/rhat-traces.md#bulk-ess)
+Each call ranks the selected parameter independently. Bulk ESS drops the middle draw from each odd-length chain, rank-normalizes the retained draws together, and estimates dependence within split chains. It returns NaN for fewer than six draws per chain, any nonfinite input, or constant retained values. Unequal trace lengths throw. Negative autocorrelation can produce an estimate larger than the retained draw count. Long, persistent traces use a double-precision FFT to calculate autocovariances. [Reference validation and timings](../benchmarks/layout/rhat-traces.md#bulk-ess)
+
+## Compute tail effective sample size
+
+Use `essTail` to check how well the chains explore the two tails of a scalar posterior. The result is the smaller ESS for the 5th and 95th percentiles. A parameter can have a large bulk ESS while its tail ESS is small.
+
+```d
+import cmdstan : column, ConvergenceWorkspace, essBulk, essTail;
+import std.stdio : writefln;
+
+auto traces = fit.column("theta").byChain;
+ConvergenceWorkspace work;
+writefln("Bulk ESS %.1f, tail ESS %.1f", essBulk(traces, work), essTail(traces, work));
+```
+
+For a single calculation, use `essTail(fit.column("theta").byChain)`. Each call computes both percentiles from all sampling draws using linear interpolation. It then estimates ESS for two sequences of indicators, one for draws at or below each cutoff. Splitting drops the middle iteration of odd-length chains after computing the cutoffs.
+
+If either indicator is constant across the retained draws, tail ESS is undefined and returns NaN. For example, in a balanced binary sample every draw is at or below the 95th percentile. Empty input, fewer than six draws per chain or any nonfinite draw also give NaN. Unequal chain lengths throw. [Reference validation](../benchmarks/layout/rhat-traces.md#tail-ess)
 
 ## Analyze and plot a chain
 

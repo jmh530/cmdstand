@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Compute tail effective sample size with `essTail(column.byChain)` and reuse the same `ConvergenceWorkspace` as bulk ESS and R-hat. [Tail ESS example](docs/draws.md#compute-tail-effective-sample-size)
+
+- Improve autocovariance precision for long, persistent chains in bulk ESS. Bulk and tail ESS now process both halves of a chain in one double-precision FFT.
+
 ## v0.3.0
 
 - Compute native bulk effective sample size with `essBulk(column.byChain)` and reuse `ConvergenceWorkspace` for R-hat and ESS. [Bulk ESS example](docs/draws.md#compute-bulk-effective-sample-size)
