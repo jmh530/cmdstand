@@ -1,7 +1,7 @@
 // Standalone benchmark. Compile with the CmdStanD and DStan source paths.
 module rhat_traces;
 
-import cmdstan : column, readSampleFit, rhat, essBulk, ConvergenceWorkspace;
+import cmdstan : column, readSampleFit, rhat, essBulk, essTail, ConvergenceWorkspace;
 import dstan.result : Draws;
 import std.algorithm : map, max, sort;
 import std.array : array, split;
@@ -61,19 +61,28 @@ void main(string[] args)
 {
     version (CmdStanDBenchmarkDirectEss) enum directOnly = true;
     else enum directOnly = false;
-    const ess = args.length == 3 && args[2] == "--ess";
-    enforce(args.length == 2 || ess, "Supply the generated fixture root and optionally --ess");
-    if (ess) writefln("Bulk ESS autocovariance mode: %s", directOnly ? "direct only" : "adaptive");
+    const tail = args.length == 3 && args[2] == "--tail";
+    const ess = tail || (args.length == 3 && args[2] == "--ess");
+    enforce(args.length == 2 || ess, "Supply the generated fixture root and optionally --ess or --tail");
+    if (ess) writefln("%s ESS autocovariance mode: %s", tail ? "Tail" : "Bulk",
+                      directOnly ? "direct only" : "adaptive");
     auto targets = ess ? ["iid", "sticky", "drift", "anti", "ties", "constant", "oneflat"] :
                          ["theta", "scale", "shift", "constant", "binary", "oneflat"];
-    foreach (n; ess ? [5, 6, 9, 128, 129, 2048, 2051, 16384] : [3, 8, 9, 2000])
+    if (tail) targets ~= ["binary", "sparse", "middle"];
+    auto lengths = ess ? [5, 6, 9, 128, 129, 2048, 2051, 16384] : [3, 8, 9, 2000];
+    if (tail) lengths ~= 3000;
+    foreach (n; lengths)
     {
-        auto dir = buildPath(args[1], (ess ? "ess" : "n") ~ n.to!string);
+        auto dir = buildPath(args[1], (tail ? "tail" : ess ? "ess" : "n") ~ n.to!string);
         auto paths = iota(1, 5).map!(c => buildPath(dir, c.to!string ~ ".csv")).array;
         auto fit = readSampleFit(paths);
         auto native = nativeFixture(paths);
         ConvergenceWorkspace work;
-        double evaluate(Chains)(Chains chains) { return ess ? essBulk(chains, work) : rhat(chains, work); }
+        double evaluate(Chains)(Chains chains)
+        {
+            if (tail) return essTail(chains, work);
+            return ess ? essBulk(chains, work) : rhat(chains, work);
+        }
         auto packedStat(string name) { return evaluate(fit.column(name).byChain); }
         auto nativeStat(string name)
         {
@@ -86,7 +95,7 @@ void main(string[] args)
             foreach (op; [&packedStat, &nativeStat])
             {
                 auto result = op(name);
-                const tolerance = ess && !directOnly && n >= 1024 ? 1e-7 : 1e-11;
+                enum tolerance = 1e-11;
                 if (!isNaN(expected) && expected != 0)
                     maxRelative = max(maxRelative, abs(result - expected) / abs(expected));
                 enforce(n < (ess ? 6 : 4) || isNaN(expected) ? isNaN(result) : isClose(result, expected, tolerance),
