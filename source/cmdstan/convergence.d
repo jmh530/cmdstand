@@ -15,7 +15,7 @@ private struct Ranked
     size_t index;
 }
 
-/// Scratch shared by sequential calls to rhat, essBulk and essTail. Use one per concurrent call.
+/// Scratch shared by sequential calls to R-hat, ESS and MCSE. Use one per concurrent call.
 struct ConvergenceWorkspace
 {
     private Ranked[] pairs;
@@ -24,7 +24,7 @@ struct ConvergenceWorkspace
     @disable this(this);
 }
 
-/// Workspace for R-hat, also usable for bulk and tail ESS.
+/// Workspace for R-hat, also usable for ESS and MCSE.
 alias RhatWorkspace = ConvergenceWorkspace;
 
 private enum isTraceRange(R) = isInputRange!R && hasLength!R &&
@@ -199,8 +199,223 @@ double essBulk(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
     foreach (i, ref z; trace) z = i % 2;
     ConvergenceWorkspace work;
     assert(essBulk([trace], work) == trace.length / 2);
+    assert(essMean([trace], work) == trace.length / 2);
     trace[1] = 0;
-    assert(isClose(essBulk([trace], work), trace.length * log10(cast(double)trace.length)));
+    const cap = trace.length * log10(cast(double)trace.length);
+    assert(isClose(essBulk([trace], work), cap));
+    assert(isClose(essMean([trace], work), cap));
+}
+
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length sampling traces for one scalar in iteration order.
+    Returns: Effective sample size for the mean as a double, using split chains
+        without ranking. Returns NaN for empty input, fewer than six draws per
+        chain, nonfinite input or constant retained draws.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double essMean(Chains)(Chains chains)
+    if (isTraceRange!Chains)
+{
+    ConvergenceWorkspace workspace;
+    return essMean(chains, workspace);
+}
+
+///
+@safe unittest
+{
+    assert(essMean([[0.0, 1, 2, 0, 1, 2]]) == 3);
+}
+
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length traces of one scalar. Splitting excludes the
+            middle iteration of each odd-length chain.
+        workspace = Scratch for the draws and optional FFT, reusable across calls.
+    Returns: The same double estimate and undefined results as essMean(chains).
+        Negative autocorrelation can give ESS above the retained draw count.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double essMean(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
+    if (isTraceRange!Chains)
+{
+    return meanDiagnostic!false(chains, workspace);
+}
+
+///
+@safe unittest
+{
+    ConvergenceWorkspace work;
+    assert(essMean([[0.0f, 1, 2, 99, 0, 1, 2]], work) == 3);
+    assert(work.pairs.length == 0);
+}
+
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length sampling traces for one scalar in iteration order.
+    Returns: Monte Carlo standard error of the posterior mean as a double in
+        the units of the draws. Returns NaN whenever essMean is undefined.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double mcseMean(Chains)(Chains chains)
+    if (isTraceRange!Chains)
+{
+    ConvergenceWorkspace workspace;
+    return mcseMean(chains, workspace);
+}
+
+///
+@safe unittest
+{
+    import std.math : isClose;
+    assert(isClose(mcseMean([[0.0, 1, 2, 0, 1, 2]]), sqrt(4.0 / 15)));
+}
+
+/++ Params:
+        Chains = Sized input range of sized float or double chain traces.
+        chains = Equal-length traces of one scalar. The pooled sample standard
+            deviation includes the middle iteration of each odd-length chain.
+        workspace = Scratch for the draws and optional FFT, reusable across calls.
+    Returns: The pooled sample standard deviation divided by the square root
+        of essMean as a double. Returns NaN whenever essMean is undefined.
+    Throws: Exception if chain lengths differ or the required array size overflows.
++/
+double mcseMean(Chains)(Chains chains, ref ConvergenceWorkspace workspace)
+    if (isTraceRange!Chains)
+{
+    return meanDiagnostic!true(chains, workspace);
+}
+
+///
+@safe unittest
+{
+    import std.math : isClose;
+    ConvergenceWorkspace work;
+    auto draws = [[0.0, 1, 2, 1, 0, 1, 2]];
+    assert(isClose(mcseMean(draws, work), sqrt(4.0 / 18)));
+}
+
+@safe unittest
+{
+    import std.exception : assertThrown;
+    import std.math : isClose;
+    double[][] empty;
+    foreach (draws; [empty, [[1.0, 2, 3, 4, 5]], [[1.0, 1, 1, 2, 1, 1, 1]],
+                     [[0.0, 1, 2, double.infinity, 0, 1, 2]]])
+    {
+        assert(isNaN(essMean(draws)));
+        assert(isNaN(mcseMean(draws)));
+    }
+    assertThrown(essMean([[1.0], [1.0, 2]]));
+    assertThrown(mcseMean([[1.0], [1.0, 2]]));
+    ConvergenceWorkspace work;
+    auto draws = [[0.0, 1, 2, double.max, 0, 1, 2]];
+    assert(isClose(mcseMean(draws, work) / double.max, 1 / sqrt(21.0)));
+    assert(essMean(draws, work) == 3);
+    assert(work.pairs.length == 0);
+    assert(essBulk(draws, work) == 3);
+    assert(essMean(draws, work) == 3);
+    assert(draws[0][3] == double.max);
+}
+
+@safe unittest
+{
+    import std.math : isClose;
+    // posterior 1.5.0, matrix(rep(c(1:11, 50), 2), ncol = 1).
+    // Rank normalization would give bulk ESS 7.637176592679556.
+    auto draws = [[1.0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 50,
+                   1.0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 50]];
+    ConvergenceWorkspace work;
+    assert(isClose(essMean(draws, work), 21.61567461370999, 1e-12));
+    assert(isClose(mcseMean(draws, work), 2.753492877669234, 1e-12));
+}
+
+@safe unittest
+{
+    import std.math : isClose;
+    // The lag 2 and 3 correlations cancel exactly. Changing the sign of
+    // their rounding error used to move the truncation point after a shift.
+    auto x = [1.0, 0, 0, 1, 0, 1, 0, 0, 0, 0, -1, 1, 0, -1, 0, -1, -1, 1, 1, 0];
+    ConvergenceWorkspace work;
+    auto y = x.dup;
+    foreach (offset; [-2.0, 0, 1, 1e12])
+    foreach (factor; [1.0, -3, 0x1p-700, 0x1p700])
+    {
+        foreach (i, v; x) y[i] = factor * (v + offset);
+
+        assert(isClose(essMean([y], work), 20.38461538461539, 1e-12));
+        assert(isClose(mcseMean([y], work) / abs(factor), 0.1590687896512456, 1e-12));
+    }
+    foreach (i, v; x) y[i] = double.max * v;
+    assert(isClose(essMean([y], work), 20.38461538461539, 1e-12));
+    assert(isClose(mcseMean([y], work) / double.max, 0.1590687896512456, 1e-12));
+}
+
+// Center by the difference of distances to the endpoints. This keeps the
+// same coordinates when translating a trace across zero, even if the
+// midpoint itself would round to one of the endpoints.
+private struct DrawScale
+{
+    double lo, hi, scale;
+    bool wide;
+
+    this(const(double)[] values) @safe
+    {
+        import std.algorithm : min;
+        lo = hi = values[0];
+        foreach (x; values[1 .. $])
+        {
+            lo = min(lo, x);
+            hi = max(hi, x);
+        }
+        // Halve extreme endpoints before subtraction to avoid overflow.
+        wide = lo < -double.max / 2 || hi > double.max / 2;
+        scale = wide ? hi / 2 - lo / 2 : hi - lo;
+    }
+
+    double apply(double x) const @safe
+    {
+        if (wide) return ((x / 2 - lo / 2) - (hi / 2 - x / 2)) / scale;
+        // Divide before halving to preserve subnormal ranges.
+        return ((x - lo) - (hi - x)) / scale / 2;
+    }
+}
+
+private double meanDiagnostic(bool error, Chains)(Chains chains, ref ConvergenceWorkspace workspace)
+{
+    import std.algorithm : map, sum;
+    const n = gather!true(chains, workspace, 6);
+    if (!n) return double.nan;
+    auto draws = workspace.scores;
+    static if (error)
+    {
+        // All draws contribute to the sample SD, even discarded middles.
+        const pooled = DrawScale(draws);
+        if (!pooled.scale) return double.nan;
+        import std.range : repeat, zip;
+        // Pass the scale and mean as data to avoid heap-allocated closures.
+        auto normalized = zip(draws, repeat(pooled, draws.length)).map!(t => t[1].apply(t[0]));
+        const mean = normalized.sum / draws.length;
+        const squares = zip(normalized, repeat(mean, draws.length)).map!((t) {
+            const delta = t[0] - t[1];
+            return delta * delta;
+        }).sum;
+        const variance = squares / (draws.length - 1);
+    }
+    const half = n / 2;
+    if (n % 2)
+    {
+        size_t kept;
+        foreach (i, x; draws)
+            if (i % n != half) draws[kept++] = x;
+        draws = draws[0 .. kept];
+    }
+    const retained = DrawScale(draws);
+    if (!retained.scale) return double.nan;
+    foreach (ref x; draws) x = retained.apply(x);
+    const ess = effectiveSize(draws, half, workspace.spectrum);
+    static if (error) return pooled.scale * sqrt(variance / ess);
+    else return ess;
 }
 
 /++ Params:
@@ -348,13 +563,18 @@ private struct RankedSplits
     double lo, hi;
 }
 
-private size_t gather(Chains)(Chains chains, ref ConvergenceWorkspace workspace, size_t minimum)
+private size_t gather(bool raw = false, Chains)(Chains chains, ref ConvergenceWorkspace workspace, size_t minimum)
 {
     if (!chains.length) return 0;
     const n = chains.front.length;
-    enforce(n <= size_t.max / Ranked.sizeof / chains.length, "Diagnostic workspace too large");
+    enum bytes = raw ? double.sizeof : Ranked.sizeof;
+    enforce(n <= size_t.max / bytes / chains.length, "Diagnostic workspace too large");
     auto count = n * chains.length;
-    if (n >= minimum) workspace.pairs.length = count;
+    if (n >= minimum)
+    {
+        static if (raw) workspace.scores.length = count;
+        else workspace.pairs.length = count;
+    }
     size_t written;
     bool finite = true;
     foreach (trace; chains)
@@ -368,7 +588,8 @@ private size_t gather(Chains)(Chains chains, ref ConvergenceWorkspace workspace,
                 finite = false;
                 break;
             }
-            workspace.pairs[written] = Ranked(value, written);
+            static if (raw) workspace.scores[written] = value;
+            else workspace.pairs[written] = Ranked(value, written);
             ++written;
         }
     }
@@ -681,9 +902,10 @@ private Variance splitVariance(bool center)(double[] scores, size_t half) @safe
         import std.algorithm : map, sum;
         // Center before summing so a constant split has exactly zero variance.
         const origin = trace[0];
-        const mean = origin + trace.map!(z => z - origin).sum / half;
-        within += trace.map!((z) {
-            const deviation = z - mean;
+        import std.range : repeat, zip;
+        const mean = origin + zip(trace, repeat(origin, half)).map!(t => t[0] - t[1]).sum / half;
+        within += zip(trace, repeat(mean, half)).map!((t) {
+            const deviation = t[0] - t[1];
             return deviation * deviation;
         }).sum;
         static if (center) trace[] -= mean;

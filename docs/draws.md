@@ -154,6 +154,23 @@ For a single calculation, use `essTail(fit.column("theta").byChain)`. Each call 
 
 If either indicator is constant across the retained draws, tail ESS is undefined and returns NaN. For example, in a balanced binary sample every draw is at or below the 95th percentile. Empty input, fewer than six draws per chain or any nonfinite draw also give NaN. Unequal chain lengths throw. [Reference validation](../benchmarks/layout/rhat-traces.md#tail-ess)
 
+## Estimate the Monte Carlo error of a mean
+
+Use `mcseMean` to estimate how much the reported posterior mean varies due to finite sampling. The result has the same units as the parameter. For example, an MCSE of 0.02 estimates the standard error of the simulated mean, even if individual posterior draws vary much more widely.
+
+```d
+import cmdstan : column, ConvergenceWorkspace, essMean, mcseMean;
+import std.stdio : writefln;
+
+auto traces = fit.column("theta").byChain;
+ConvergenceWorkspace work;
+writefln("Mean ESS %.1f, MCSE %.4g", essMean(traces, work), mcseMean(traces, work));
+```
+
+If you only need the standard error, call `mcseMean(traces)` once. It divides the pooled sample standard deviation by the square root of mean ESS. Mean ESS uses the original draw values, so replacing it with rank-normalized bulk ESS can change the answer. Each call reads the traces independently. The workspace reuses storage across calls.
+
+For odd-length chains the middle draw contributes to the standard deviation and is excluded from split-chain ESS. Both functions return NaN for empty input, fewer than six draws per chain, any nonfinite draw or constant retained draws. Unequal chain lengths throw. [Reference validation](../benchmarks/layout/rhat-traces.md#mean-ess-and-mcse)
+
 ## Analyze and plot a chain
 
 The [draw traces example](../examples/draws/app.d) follows a scalar parameter through a chain and computes a second trace by taking the determinant of a 2×2 matrix at each saved draw. From the repository root, run:
