@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
 
 - Estimate the Monte Carlo standard error of a posterior mean with `mcseMean(column.byChain)` and its effective sample size with `essMean(column.byChain)`. Both accept a reusable `ConvergenceWorkspace`. [Mean diagnostics](docs/draws.md#estimate-the-monte-carlo-error-of-a-mean)
 
