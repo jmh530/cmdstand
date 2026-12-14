@@ -14,6 +14,7 @@ Serializing a native 100,000-by-3 matrix with the same benchmark produced 31.15 
 
 ## Delivered since the baseline
 
+- [Mean ESS and MCSE](docs/draws.md#estimate-the-monte-carlo-error-of-a-mean) estimate the sampling efficiency and Monte Carlo error of a posterior mean directly from chain traces.
 - Native [tail ESS](docs/draws.md#compute-tail-effective-sample-size) measures sampling efficiency at the 5th and 95th percentiles using the same borrowed traces and workspace.
 - Native [bulk ESS](docs/draws.md#compute-bulk-effective-sample-size) shares ranking and workspace storage with R-hat and estimates autocorrelation on split-chain traces.
 - Native [rank-normalized split R-hat](docs/draws.md#compute-r-hat) consumes borrowed chain traces and supports reusable per-parameter scratch.

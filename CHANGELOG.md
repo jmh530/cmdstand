@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Estimate the Monte Carlo standard error of a posterior mean with `mcseMean(column.byChain)` and its effective sample size with `essMean(column.byChain)`. Both accept a reusable `ConvergenceWorkspace`. [Mean diagnostics](docs/draws.md#estimate-the-monte-carlo-error-of-a-mean)
+
 - Compute tail effective sample size with `essTail(column.byChain)` and reuse the same `ConvergenceWorkspace` as bulk ESS and R-hat. [Tail ESS example](docs/draws.md#compute-tail-effective-sample-size)
 
 - Improve autocovariance precision for long, persistent chains in bulk ESS. Bulk and tail ESS now process both halves of a chain in one double-precision FFT.
