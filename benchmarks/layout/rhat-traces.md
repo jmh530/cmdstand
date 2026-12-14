@@ -54,7 +54,7 @@ $dstanSource = 'C:/Users/ss4jo/Documents/Github/dstan/source'
 
 ## Bulk ESS
 
-The same driver checks `essBulk` through the actual CmdStanD and DStan column accessors. Bulk-ESS measurements used the DStan result module at `f08ba965f6cc1830f9293819b58e703f87b4c0f6`. Generate the bulk-ESS fixtures with the pinned R package, and compile both versions of the driver from the same checkout. The direct-only build uses the benchmark version flag to disable the FFT switch. All other compiler flags and the fixture directory are shared.
+The same driver checks `essBulk` through the actual CmdStanD and DStan column accessors. Bulk-ESS measurements used the DStan result module at `277150ad7daa56590ecd8bfa964fea321b0e7162`. Generate the bulk-ESS fixtures with the pinned R package, and compile both versions of the driver from the same checkout. The direct-only build uses the benchmark version flag to disable the FFT switch. All other compiler flags and the fixture directory are shared.
 
 ```sh
 Rscript benchmarks/layout/rhat_reference.R .dub/ess-fixtures --ess
@@ -80,13 +80,43 @@ These Windows measurements used the R-hat environment and optimized build descri
 
 | Draws per chain | Fixture | Direct only | Adaptive |
 |---:|---|---:|---:|
-| 128 | Independent | 0.039 (0.036–0.058) | 0.041 (0.037–0.065) |
-| 128 | Persistent | 0.055 (0.053–0.070) | 0.064 (0.054–0.076) |
-| 2,048 | Persistent | 6.611 (6.521–6.917) | 2.139 (2.046–2.212) |
-| 16,384 | Independent | 12.338 (12.242–12.564) | 12.479 (12.172–14.838) |
-| 16,384 | Persistent | 101.143 (93.678–130.253) | 19.110 (18.648–19.245) |
-| 16,384 | Drift | 347.033 (343.920–369.335) | 13.597 (12.495–14.678) |
+| 128 | Independent | 0.015 (0.014–0.022) | 0.023 (0.022–0.034) |
+| 128 | Persistent | 0.021 (0.020–0.026) | 0.031 (0.030–0.041) |
+| 2,048 | Persistent | 2.377 (2.373–2.518) | 0.675 (0.668–0.707) |
+| 16,384 | Independent | 4.454 (4.215–4.496) | 4.671 (4.522–5.114) |
+| 16,384 | Persistent | 35.184 (34.266–44.818) | 6.864 (6.543–8.772) |
+| 16,384 | Drift | 127.805 (121.424–138.695) | 4.722 (4.633–4.919) |
 
-The direct loop stops early for short positive sequences. At lag 64, if a split contains at least 512 draws, the implementation switches to an FFT with enough zero padding for linear autocorrelation. It sums the power spectra across splits and uses one more transform for the pooled lag sums. A near-zero pair is rechecked directly before deciding whether to continue. For the initial pair the implementation sums squared adjacent-score sums and the two endpoints; this preserves precision when successive draws almost cancel. The thresholds are implementation choices tested on one host.
+The direct loop stops early for short positive sequences. At lag 64, if a split contains at least 512 draws, the implementation switches to an FFT with enough zero padding for linear autocorrelation. Each forward FFT packs the two centered halves of one chain into the real and imaginary parts of its input. The real part of their complex autocorrelation adds the two within-half product sums. Cross terms contribute only to the imaginary part. Pooling the power spectra before inversion reduces four chains to four forward transforms and one inverse per ESS estimate. A near-zero pair is rechecked directly before deciding whether to continue. For the initial pair the implementation sums squared adjacent-score sums and the two endpoints; this preserves precision when successive draws almost cancel. The thresholds are implementation choices tested on one host.
 
-Both paths reuse the ranking workspace. The FFT path additionally retains its Phobos plan, two real arrays, and one complex array sized to the next power of two at or above twice the split length. The buffers are reused across chains and subsequent parameters. Phobos uses float twiddle factors on this toolchain. The largest finite relative difference against R was 5.94e-8 on the FFT-sized fixtures and below 5e-16 on the shorter fixtures. The direct-only build stayed within 1.61e-14 across these cases. The driver uses relative tolerances of 1e-7 and 1e-11 respectively and checks the direct-only build at 1e-11 for all lengths. These observations do not establish a general numerical error bound.
+Both paths reuse the ranking workspace. For a padded length N (the next power of two at or above twice the split length), the FFT retains N complex values, N real power sums and N/2 complex roots. These arrays hold 32N bytes in total and serve all splits and both ESS diagnostics. The forward transform leaves frequency bins in bit-reversed order. The inverse consumes the accumulated powers in that order, avoiding a separate permutation.
+
+Both builds use a relative tolerance of 1e-11. The largest finite relative difference against R for bulk ESS was 1.61e-14 in both builds. The unit tests also compare every lag of small pooled transforms with direct linear products, including non-power-of-two splits and changes of workspace size.
+
+## Tail ESS
+
+Generate the tail fixtures with R 4.3.3 and posterior 1.5.0. Use the same two Windows builds as in [Bulk ESS](#bulk-ess), compiled from the revision being tested. The DStan checkout for these measurements was at `277150ad7daa56590ecd8bfa964fea321b0e7162`.
+
+```sh
+Rscript benchmarks/layout/rhat_reference.R .dub/ess-fixtures --tail
+```
+
+```powershell
+& ./.dub/ess-direct.exe .dub/ess-fixtures --tail
+& ./.dub/ess-adaptive.exe .dub/ess-fixtures --tail
+```
+
+The [posterior 1.5.0 reference](https://github.com/stan-dev/posterior/blob/v1.5.0/R/convergence.R) takes the minimum of two indicator ESS values. Select the pooled 5th and 95th percentiles with type-7 interpolation before splitting. Compare each value with each cutoff using `<=`. On the nine-draw middle fixture all four extreme low draws are middle iterations. Removing them before computing the cutoffs gives 16 instead of the expected undefined result. On the binary fixtures the upper indicator is constant and the lower estimate alone cannot determine tail ESS.
+
+The driver adds binary, sparse and middle-iteration cases to the seven bulk fixtures. Both owners matched all 80 reference values at six or more draws per chain in both builds, including undefined results. Ten additional columns at five draws check the minimum length. As with bulk ESS, CmdStanD requires at least three observations per split even when R drops a dimension for very short chains. CmdStanD tests whether the retained indicators are constant. R also treats an original range smaller than machine epsilon as constant, so very small scales can differ.
+
+The 3,000-draw fixture checks a precision regression. With R 4.3.3, set `set.seed(10)`, construct `x <- matrix(sample.int(1000000, 12000, replace = TRUE), 3000)` and set `x[, 1] <- 500000`. The reference `posterior::ess_tail(x)` is 2740.077320512841. The Phobos FFT in LDC 1.43.0 uses single-precision roots. Even postponing the FFT until lag 128 gave 2740.073866154354. The double-precision transform switches at lag 64, as for bulk ESS, and gave 2740.077320512184. Across the tail fixtures the largest finite relative differences were 2.40e-13 for the adaptive build and 4.85e-13 for direct products. These measurements do not guarantee an error bound on other inputs.
+
+Median milliseconds per parameter for five warm CmdStanD calls on Windows x86-64 with LDC 1.43.0 and four chains, including column selection and both indicators.
+
+| Draws per chain | Fixture | Direct only | Adaptive |
+|---:|---|---:|---:|
+| 2,048 | Persistent | 1.681 | 0.641 |
+| 2,048 | Drift | 3.069 | 0.663 |
+| 16,384 | Persistent | 48.184 | 5.650 |
+| 16,384 | Drift | 205.976 | 5.796 |
