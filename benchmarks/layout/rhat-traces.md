@@ -120,3 +120,27 @@ Median milliseconds per parameter for five warm CmdStanD calls on Windows x86-64
 | 2,048 | Drift | 3.069 | 0.663 |
 | 16,384 | Persistent | 48.184 | 5.650 |
 | 16,384 | Drift | 205.976 | 5.796 |
+
+## Mean ESS and MCSE
+
+Generate the fixtures with R posterior 1.5.0, then use the two Windows builds from [Bulk ESS](#bulk-ess). The DStan source used here was at `fe4e7667e7e29ab575eac0be764b32fe9d7337fc`.
+
+```sh
+Rscript benchmarks/layout/rhat_reference.R .dub/ess-fixtures --mean
+Rscript benchmarks/layout/rhat_reference.R .dub/ess-fixtures --mcse
+```
+
+```powershell
+foreach ($mode in '--mean', '--mcse') {
+    & ./.dub/ess-direct.exe .dub/ess-fixtures $mode
+    & ./.dub/ess-adaptive.exe .dub/ess-fixtures $mode
+}
+```
+
+The [posterior reference](https://github.com/stan-dev/posterior/blob/v1.5.0/R/convergence.R) computes `ess_mean` from split draws on their original scale. For `mcse_mean` it divides the sample standard deviation of all draws by the square root of that ESS. Two additional columns extend the seven bulk fixtures. One replaces the central iteration with -1,000 to test the different treatment of odd middle draws. The other adds an offset of one billion to integer draws.
+
+A separate 20-draw chain and a copy shifted by one check the truncation boundary. The correlations at lags two and three sum to zero in exact arithmetic. Choosing a different origin when the range crosses zero used to change the sign of the rounding error and move the truncation point. Both traces give mean ESS 20.38461538461539 and MCSE 0.1590687896512456.
+
+For each diagnostic, both packed CmdStanD and strided DStan traces matched all 65 reference cases in each build at relative tolerance 1e-11. The five-draw fixtures separately check the short-chain NaN policy. The largest observed relative differences were 6.87e-12 for mean ESS and 3.44e-12 for MCSE. CmdStanD checks for exact constancy of retained draws. R posterior 1.5.0 also treats a range below machine epsilon as constant, so extremely small scales can give different results.
+
+For each owner the driver selects the drift column, warms the workspace once and measures ten more calls using `GC.allocatedInCurrentThread`. Windows LDC 1.43.0 reported zero GC bytes for both diagnostics in both builds at 128, 129, 2,048, 2,051 and 16,384 draws per chain. The measurement includes column selection. Initial workspace growth and other inputs, including the fallback for near-zero lag sums, are outside this measurement.

@@ -2,7 +2,9 @@
 stopifnot(packageVersion("posterior") == "1.5.0")
 args <- commandArgs(TRUE)
 tail_ess <- "--tail" %in% args
-ess <- tail_ess || "--ess" %in% args
+mean_stat <- "--mean" %in% args || "--mcse" %in% args
+mode <- if (length(args) > 1) substring(args[2], 3) else "n"
+ess <- tail_ess || mean_stat || "--ess" %in% args
 root <- args[1]
 dir.create(root, recursive = TRUE, showWarnings = FALSE)
 write_case <- function(label, columns) {
@@ -23,7 +25,8 @@ write_case <- function(label, columns) {
   }
   if (ess) {
     targets <- setdiff(names(columns), "lp__")
-    stat <- if (tail_ess) posterior::ess_tail else posterior::ess_bulk
+    stat <- switch(mode, tail = posterior::ess_tail, ess = posterior::ess_bulk,
+                   mean = posterior::ess_mean, mcse = posterior::mcse_mean)
     expected <- vapply(columns[targets], stat, numeric(1))
   } else {
     targets <- intersect(names(columns), c("theta", "scale", "shift", "constant", "binary", "oneflat"))
@@ -33,6 +36,11 @@ write_case <- function(label, columns) {
              file.path(dir, "expected.txt"))
 }
 if (ess) {
+  if (mean_stat) {
+    # The lag 2 and 3 correlations cancel at the truncation boundary.
+    x <- matrix(c(1,0,0,1,0,1,0,0,0,0,-1,1,0,-1,0,-1,-1,1,1,0), ncol = 1)
+    write_case(paste0(mode, 20), list(lp__ = x, original = x, shifted = x + 1))
+  }
   set.seed(781)
   lengths <- c(5, 6, 9, 128, 129, 2048, 2051, 16384)
   if (tail_ess) lengths <- c(lengths, 3000)
@@ -55,7 +63,11 @@ if (ess) {
       columns$sparse <- 1 * (iid > 2.4)
       columns$middle <- replace(iid, row(iid) == ceiling(n/2), -1000)
     }
-    write_case(paste0(if (tail_ess) "tail" else "ess", n), columns)
+    if (mean_stat) {
+      columns$middle <- replace(iid, row(iid) == ceiling(n/2), -1000)
+      columns$offset <- 1e9 + round(iid * 128)
+    }
+    write_case(paste0(mode, n), columns)
   }
 } else for (n in c(3, 8, 9, 2000)) {
   d <- 0:(n-1)

@@ -1,7 +1,7 @@
 // Standalone benchmark. Compile with the CmdStanD and DStan source paths.
 module rhat_traces;
 
-import cmdstan : column, readSampleFit, rhat, essBulk, essTail, ConvergenceWorkspace;
+import cmdstan : column, readSampleFit, rhat, essBulk, essTail, essMean, mcseMean, ConvergenceWorkspace;
 import dstan.result : Draws;
 import std.algorithm : map, max, sort;
 import std.array : array, split;
@@ -11,7 +11,7 @@ import std.exception : enforce;
 import std.file : readText;
 import std.math : abs, isClose, isNaN;
 import std.path : buildPath;
-import std.range : iota;
+import std.range : iota, repeat, zip;
 import std.stdio : writefln;
 import std.string : splitLines, startsWith;
 
@@ -61,36 +61,59 @@ void main(string[] args)
 {
     version (CmdStanDBenchmarkDirectEss) enum directOnly = true;
     else enum directOnly = false;
-    const tail = args.length == 3 && args[2] == "--tail";
-    const ess = tail || (args.length == 3 && args[2] == "--ess");
-    enforce(args.length == 2 || ess, "Supply the generated fixture root and optionally --ess or --tail");
-    if (ess) writefln("%s ESS autocovariance mode: %s", tail ? "Tail" : "Bulk",
-                      directOnly ? "direct only" : "adaptive");
+    const mode = args.length == 3 ? args[2] : "";
+    const tail = mode == "--tail";
+    const mean = mode == "--mean" || mode == "--mcse";
+    const ess = tail || mean || mode == "--ess";
+    enforce(args.length == 2 || ess, "Supply a fixture root and optionally --ess, --tail, --mean or --mcse");
+    if (ess) writefln("%s autocovariance mode: %s", mode[2 .. $],
+                     directOnly ? "direct" : "adaptive");
     auto targets = ess ? ["iid", "sticky", "drift", "anti", "ties", "constant", "oneflat"] :
                          ["theta", "scale", "shift", "constant", "binary", "oneflat"];
+    if (mean) targets ~= ["middle", "offset"];
     if (tail) targets ~= ["binary", "sparse", "middle"];
     auto lengths = ess ? [5, 6, 9, 128, 129, 2048, 2051, 16384] : [3, 8, 9, 2000];
     if (tail) lengths ~= 3000;
+    if (mean) lengths ~= 20;
     foreach (n; lengths)
     {
-        auto dir = buildPath(args[1], (tail ? "tail" : ess ? "ess" : "n") ~ n.to!string);
-        auto paths = iota(1, 5).map!(c => buildPath(dir, c.to!string ~ ".csv")).array;
+        auto dir = buildPath(args[1], (ess ? mode[2 .. $] : "n") ~ n.to!string);
+        const boundary = mean && n == 20;
+        auto paths = iota(1, boundary ? 2 : 5).map!(c => buildPath(dir, c.to!string ~ ".csv")).array;
         auto fit = readSampleFit(paths);
         auto native = nativeFixture(paths);
         ConvergenceWorkspace work;
         double evaluate(Chains)(Chains chains)
         {
+            if (mode == "--mean") return essMean(chains, work);
+            if (mode == "--mcse") return mcseMean(chains, work);
             if (tail) return essTail(chains, work);
             return ess ? essBulk(chains, work) : rhat(chains, work);
         }
         auto packedStat(string name) { return evaluate(fit.column(name).byChain); }
         auto nativeStat(string name)
         {
-            auto traces = iota(native.shape[0]).map!(c => native.posteriorColumn(c, name));
+            // Carry the name in the range to avoid allocating a closure per column.
+            auto traces = zip(iota(native.shape[0]), repeat(name, native.shape[0]))
+                .map!(t => native.posteriorColumn(t[0], t[1]));
             return evaluate(traces);
         }
+        if (mean && n >= 128)
+        {
+            import core.memory : GC;
+            foreach (i, op; [&packedStat, &nativeStat])
+            {
+                double check = op("drift");
+                const before = GC.allocatedInCurrentThread();
+                foreach (trial; 0 .. 10) check += op("drift");
+                const bytes = GC.allocatedInCurrentThread() - before;
+                writefln("%s %s: %s GC bytes for 10 warmed calls (checksum %.8g)",
+                         n, i ? "DStan" : "CmdStanD", bytes, check);
+            }
+        }
         double maxRelative = 0;
-        foreach (name, expected; readReference(buildPath(dir, "expected.txt"), targets))
+        auto names = boundary ? ["original", "shifted"] : targets;
+        foreach (name, expected; readReference(buildPath(dir, "expected.txt"), names))
         {
             foreach (op; [&packedStat, &nativeStat])
             {
@@ -119,7 +142,7 @@ void main(string[] args)
                     elapsed = timer.peek.total!"nsecs";
                 }
                 times[].sort;
-                writefln("%s %s: ESS %.8g, median %.3f ms (%.3f-%.3f)", n, name,
+                writefln("%s %s: %.8g, median %.3f ms (%.3f-%.3f)", n, name,
                          result, times[2]/1e6, times[0]/1e6, times[$-1]/1e6);
             }
             continue;
