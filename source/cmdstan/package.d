@@ -7,6 +7,8 @@
       $(LI Configure $(MODLINK sampling.html#SampleOptions, sampling) and $(MODLINK hmc.html, HMC options).
            Inspect $(MODLINK posterior.html, variables across chains), $(MODLINK csv.html, per-chain draws)
            and $(MODLINK diagnostics.html, sampler diagnostics).)
+      $(LI Check $(MODLINK convergence.html, convergence diagnostics) such as R-hat, effective sample size
+           and Monte Carlo standard error for a scalar parameter across chains.)
       $(LI Use $(MODLINK optimization.html, optimization) for a point estimate or obtain approximate
            draws with $(MODLINK variational.html, ADVI), $(MODLINK pathfinder.html, Pathfinder) or
            $(MODLINK laplace.html, Laplace approximation). See $(MODLINK inference.html, process settings and logs).)
