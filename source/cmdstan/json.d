@@ -2,6 +2,7 @@
 module cmdstan.json;
 
 import std.algorithm : among;
+import std.complex : Complex;
 import std.exception : basicExceptionCtors, enforce;
 import std.format : formattedWrite;
 import std.json : JSONType, JSONValue;
@@ -30,14 +31,15 @@ struct StanArray(T)
         "Expected a positive-rank size_t[N] shape");
     private alias ReadOnly = const(T);
     private alias Element = typeof(ReadOnly.init[Shape.init]);
-    static assert(isIntegral!Element || isFloatingPoint!Element || isBoolean!Element,
+    static assert(isIntegral!Element || isFloatingPoint!Element || isBoolean!Element ||
+                  isInstanceOf!(Complex, Unqual!Element),
         "Expected numeric elements accessible by a size_t[N] index");
 }
 
 /++ Params:
         T = Container exposing `size_t[N] shape` for a positive compile-time rank
             and read-only indexing with a `size_t[N]` coordinate. Its elements
-            must be real floating-point numbers, integers or booleans.
+            must be floating-point numbers, integers, booleans or std.complex.Complex values.
         source = Container to use as a field of named Stan data.
     Returns: A `StanArray!T` holding the container by value. For a view this
         copies its descriptor and borrows its storage. Keep the elements valid
@@ -71,6 +73,7 @@ unittest
         sink = Destination for the JSON characters. If writing or validation fails,
             the sink may already contain an incomplete JSON object.
         data = Named values. Native arrays and `asStanArray` fields must be rectangular.
+            Each std.complex.Complex value writes a real and imaginary pair in that order.
     Returns: Writes a single JSON object to sink.
     Throws: StanDataException for unsupported JSON values, ragged arrays or
         a null class or interface used as a numerical view.
@@ -81,7 +84,8 @@ if (!isSomeString!Sink)
     static if (is(T == JSONValue))
         enforce!StanDataException(data.type == JSONType.object, "Stan data requires a named object");
     else
-        static assert((is(T == struct) && !isInstanceOf!(StanArray, Unqual!T)) ||
+        static assert((is(T == struct) && !isInstanceOf!(StanArray, Unqual!T) &&
+                       !isInstanceOf!(Complex, Unqual!T)) ||
                       isAssociativeArray!T, "Stan data requires a named object");
     size_t[] shape;
     writeValue(sink, data, "$", shape, 0);
@@ -95,6 +99,41 @@ unittest
     auto sink = appender!string;
     writeStanJson(sink, Data(2, [1.0, -double.infinity]));
     assert(sink.data == `{"N":2,"y":[1,"-Inf"]}`);
+}
+
+///
+unittest
+{
+    import std.array : appender;
+    import std.complex : complex;
+    auto sink = appender!string;
+    writeStanJson(sink, ["z": complex(1.5, -2.0)]);
+    assert(sink.data == `{"z":[1.5,-2]}`);
+}
+
+unittest
+{
+    import std.array : appender;
+    import std.complex : complex;
+    import std.exception : assertThrown;
+    auto sink = appender!string;
+    const z = complex(float.infinity, float.nan);
+    writeStanJson(sink, ["z": [z, complex(-1f, 2f)]]);
+    assert(sink.data == `{"z":[["Inf","NaN"],[-1,2]]}`);
+    assertThrown!StanDataException(writeStanJson(sink, ["z": [[z], [z, z]]]));
+    static assert(!__traits(compiles, writeStanJson(sink, z)));
+
+    struct View
+    {
+        size_t[2] shape = [2, 3];
+        Complex!double opIndex(size_t[2] ij) const
+        {
+            return complex(double(ij[0]), -double(ij[1] + 1));
+        }
+    }
+    auto output = appender!string;
+    writeStanJson(output, ["z": View().asStanArray]);
+    assert(output.data == `{"z":[[[0,-1],[0,-2],[0,-3]],[[1,-1],[1,-2],[1,-3]]]}`);
 }
 
 unittest
@@ -279,6 +318,11 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
                 throw new StanDataException("Null at " ~ path);
         }
     }
+    else static if (isInstanceOf!(Complex, Unqual!T))
+    {
+        typeof(value.re)[2] pair = [value.re, value.im];
+        writeValue(sink, pair, path, shape, depth);
+    }
     else static if (isIntegral!T || isFloatingPoint!T || isBoolean!T)
     {
         extent(shape, depth, size_t.max, path); // A scalar leaf at this depth.
@@ -314,7 +358,8 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
         size_t[lengths.length] index;
         foreach (axis, length; lengths)
             extent(shape, depth + axis, length, path);
-        extent(shape, depth + lengths.length, size_t.max, path);
+        static if (!isInstanceOf!(Complex, Unqual!(typeof(value.source[index]))))
+            extent(shape, depth + lengths.length, size_t.max, path);
         void writeAxis(size_t axis)()
         {
             put(sink, '[');

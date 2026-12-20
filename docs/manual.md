@@ -30,6 +30,29 @@ Run the [complete example](getting-started.md#compile-and-run-the-bernoulli-mode
 
 For direct control, use `writeStanJson(path, data)` and `runSample(executable, JsonFile(path), outputParent, options)`. The latter retains per-chain CSV, configuration, stdout and stderr below a unique run directory. The convenience API accepts the same `JsonFile`, a struct, string-keyed associative array, or named `JSONValue` object. Set `options.outputDir` to retain its artifacts. Otherwise it removes successful run files after parsing. Exceptions identify failed build or run directories for inspection and removal. Cooperative cancellation uses a `Cancellation` object in the options.
 
+## Write complex data
+
+For a Stan declaration such as `complex z;`, pass a named field of type `std.complex.Complex`. Arrays and matrices use the same logical index order as real data. Each element contributes a final pair of numbers, real part first.
+
+```d
+import cmdstan : writeStanJson;
+import std.complex : Complex, complex;
+
+struct Data
+{
+    Complex!double z;
+    Complex!double[] amplitudes;
+}
+
+auto data = Data(complex(1.5, -2.0), [complex(3.0, 4.0), complex(5.0, -6.0)]);
+writeStanJson("data.json", data);
+// {"z":[1.5,-2],"amplitudes":[[3,4],[5,-6]]}
+```
+
+Use the same struct with `model.sample(data, options)`. For a strided complex matrix, wrap a numerical view with `asStanArray` to serialize it without packing a copy. A bare complex number cannot name a Stan variable. Use a struct field or a string-keyed associative array such as `["z": data.z]`.
+
+For output, use the exact CSV labels, for example `fit.column("z.real")` and `fit.column("z.imag")` for a complex parameter named `z`.
+
 ## Reuse a build by source
 
 Set `CompileOptions.cacheDir` to a writable directory you control. On stock CmdStan 2.39.0 and 2.40.0, repeated calls with matching inputs can skip Make and the C++ compiler. Each returned model owns a private executable and a copy of the original build log. You can close one handle while using another.

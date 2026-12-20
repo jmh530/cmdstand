@@ -891,7 +891,13 @@ void main(string[] args)
     std.file.write(fixedSource, `functions {
         #include helpers/functions.stan
     }
+    data {
+        complex z;
+        complex_matrix[2, 3] Z;
+    }
     generated quantities {
+        complex z_out = z;
+        complex_matrix[2, 3] Z_out = Z;
         real included_value = centered(8);
         real x = 42;
         vector[3] v;
@@ -926,10 +932,23 @@ void main(string[] args)
         fixedModel = stan.compile(fixedSource, build);
     }
     scope (exit) fixedModel.close();
+    import std.complex : Complex, complex;
+    struct FixedData
+    {
+        Complex!double z;
+        Complex!double[3][2] Z;
+    }
+    FixedData fixedData;
+    fixedData.z = complex(7.5, -8.25);
+    foreach (i, ref row; fixedData.Z)
+        foreach (j, ref element; row)
+            element = complex(double(10 * i + j + 1), -double(10 * i + j + 4));
+    auto fixedJson = buildPath(root, "fixed.json");
+    writeStanJson(fixedJson, fixedData);
     auto fixedCsv = buildPath(root, "fixed.csv");
     auto fixedRun = execute([fixedModel.executable, "sample", "algorithm=fixed_param",
         "num_warmup=100", "save_warmup=1", "num_samples=3", "thin=2",
-        "output", "file=" ~ fixedCsv], null, Config.none, size_t.max, root);
+        "data", "file=" ~ fixedJson, "output", "file=" ~ fixedCsv], null, Config.none, size_t.max, root);
     enforce(fixedRun.status == 0, fixedRun.output);
     auto fixedChain = readSampleCsv(fixedCsv);
     SampleOptions fixedOptions;
@@ -938,7 +957,16 @@ void main(string[] args)
     fixedOptions.samples = 3;
     fixedOptions.thin = 2;
     fixedOptions.saveWarmup = true;
-    auto fixedFit = fixedModel.sample(input, fixedOptions);
+    auto fixedFit = fixedModel.sample(fixedData, fixedOptions);
+    assert(fixedFit.column("z_out.real").draws == [7.5, 7.5]);
+    assert(fixedFit.column("z_out.imag").draws == [-8.25, -8.25]);
+    foreach (i, row; fixedData.Z)
+        foreach (j, element; row)
+        {
+            auto label = "Z_out." ~ (i + 1).to!string ~ "." ~ (j + 1).to!string;
+            assert(fixedFit.column(label ~ ".real").draws == [element.re, element.re]);
+            assert(fixedFit.column(label ~ ".imag").draws == [element.im, element.im]);
+        }
     assert(fixedFit.chain(0).warmupCount == 0 && fixedFit.chain(0).column("m.2.3") == fixedChain.column("m.2.3"));
     assert(fixedChain.comments.canFind("model = fixed_draws_model"));
     assert(fixedChain.column("included_value") == [5, 5]);
