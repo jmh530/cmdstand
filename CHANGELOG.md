@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Write Phobos `Complex` values, rectangular arrays and `asStanArray` views as Stan JSON data. Named complex values now serialize as `[real, imaginary]` instead of an object with `re` and `im` fields. Passing a bare `Complex` to `writeStanJson` now fails at compile time. Put the value in a named struct field or use a string-keyed associative array such as `writeStanJson(sink, ["z": z])`. [Complex inputs](docs/manual.md#write-complex-data)
+
 ## v0.4.0
 
 - Estimate the Monte Carlo standard error of a posterior mean with `mcseMean(column.byChain)` and its effective sample size with `essMean(column.byChain)`. Both accept a reusable `ConvergenceWorkspace`. [Mean diagnostics](docs/draws.md#estimate-the-monte-carlo-error-of-a-mean)

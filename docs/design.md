@@ -68,6 +68,8 @@ The optional DUB subpackage `cmdstand:mir` exposes a runtime-rank indexing handl
 
 Like the [dstan Mir example](https://github.com/jmh530/dstan/blob/7c7d797/examples/mir-draws/source/columns.d), the adapter exposes the native buffer through ordinary Mir indexing. CmdStanD keeps posterior views read-only and groups them in the existing optional subpackage. Model inputs cross a JSON file boundary, so the writer visits their logical coordinates during serialization.
 
+A named `std.complex.Complex` value uses the [Stan JSON pair representation](https://mc-stan.org/docs/cmdstan-guide/json_apdx.html). The writer sends its two components through the existing real-number formatter. A complex matrix keeps its logical row and column order with a final axis of length two. Ordinary structs with fields named `re` and `im` keep their object representation. Complex values inside arrays of tuples remain outside this support. Both CmdStan 2.39.0 and 2.40.0 misread that combination in a fixed-parameter probe ([Stan issue 3437](https://github.com/stan-dev/stan/issues/3437)).
+
 An input container opts into rectangular numerical serialization with `asStanArray`. Its shape is a fixed-length `size_t[N]` and its index operation accepts a coordinate of that type. The core owns JSON formatting, shape checks, and recursion over axes. It allocates no packed copy of the input. The optional Mir package exposes this operation for ndslice views, including transposed, strided and read-only data. A zero-length axis emits an empty list at that nesting depth; JSON cannot encode the extents of subsequent axes in that branch. When writing an array of views the writer checks their full shapes, including those hidden extents.
 
 ## Posterior summaries

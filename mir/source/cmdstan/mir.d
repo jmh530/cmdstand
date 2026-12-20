@@ -39,6 +39,12 @@ unittest
     assert(encode(matrix[0 .. 2, 0 .. 0]) == `{"x":[[],[]]}`);
     assert(encode(matrix[0 .. 0, 0 .. 3]) == `{"x":[]}`);
 
+    import std.complex : complex;
+    const z = [complex(1., -1.), complex(2., -2.), complex(3., -3.),
+               complex(4., -4.), complex(5., -5.), complex(6., -6.)];
+    assert(encode(z.sliced(2, 3).transposed) ==
+        `{"x":[[[1,-1],[4,-4]],[[2,-2],[5,-5]],[[3,-3],[6,-6]]]}`);
+
     auto first = matrix[0 .. 0, 0 .. 2].asStanArray;
     auto second = matrix[0 .. 0, 0 .. 3].asStanArray;
     auto sink = appender!string;
