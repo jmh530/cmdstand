@@ -53,6 +53,23 @@ Use the same struct with `model.sample(data, options)`. For a strided complex ma
 
 For output, use the exact CSV labels, for example `fit.column("z.real")` and `fit.column("z.imag")` for a complex parameter named `z`.
 
+## Write tuple data
+
+For `array[2] tuple(real, vector[3]) records;` in Stan, pass an array of Phobos tuples under the variable name `records`.
+
+```d
+import cmdstan : writeStanJson;
+import std.typecons : tuple;
+
+auto records = [tuple(1.5, [11.0, 12.0, 13.0]), tuple(2.5, [21.0, 22.0, 23.0])];
+writeStanJson("data.json", ["records": records]);
+// {"records":[{"1":1.5,"2":[11,12,13]},{"1":2.5,"2":[21,22,23]}]}
+```
+
+Each tuple needs at least two elements. Stan uses their positions, starting at one, even if you name the elements in D. You can nest tuples and use different vector lengths in different positions. Within an array of tuples, each position must keep the same shape across all records. For example, `Ragged array at $.records.2` means the second element varies in shape.
+
+CmdStan 2.39.0 and 2.40.0 can silently misread complex values inside arrays of tuples ([Stan issue 3437](https://github.com/stan-dev/stan/issues/3437)). The writer raises `StanDataException` when it encounters a Phobos `Complex` there. It cannot infer the model type from a numeric pair or an existing JSON file. To pass a complex number in the second position, declare that position as `vector[2]` in Stan, supply `[realPart, imaginaryPart]` in D and use `to_complex(records[i].2[1], records[i].2[2])` in transformed data.
+
 ## Reuse a build by source
 
 Set `CompileOptions.cacheDir` to a writable directory you control. On stock CmdStan 2.39.0 and 2.40.0, repeated calls with matching inputs can skip Make and the C++ compiler. Each returned model owns a private executable and a copy of the original build log. You can close one handle while using another.
