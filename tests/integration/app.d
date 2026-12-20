@@ -977,12 +977,18 @@ void main(string[] args)
     fixedOptions.thin = 2;
     fixedOptions.saveWarmup = true;
     auto fixedFit = fixedModel.sample(fixedData, fixedOptions);
+    auto zOut = fixedFit.complexColumn("z_out");
+    assert(zOut.draws.length == 2 && zOut.draws[0] == fixedData.z);
+    auto warmZ = fixedFit.complexColumn("z_out", DrawPhase.warmup);
+    assert(warmZ.draws.empty && warmZ.byChain.length == 1 && warmZ.byChain[0].empty);
     assert(fixedFit.column("z_out.real").draws == [7.5, 7.5]);
     assert(fixedFit.column("z_out.imag").draws == [-8.25, -8.25]);
     foreach (i, row; fixedData.Z)
         foreach (j, element; row)
         {
             auto label = "Z_out." ~ (i + 1).to!string ~ "." ~ (j + 1).to!string;
+            auto values = fixedFit.complexColumn(label).byChain[0];
+            assert(values.length == 2 && values[0] == element && values[1] == element);
             assert(fixedFit.column(label ~ ".real").draws == [element.re, element.re]);
             assert(fixedFit.column(label ~ ".imag").draws == [element.im, element.im]);
         }

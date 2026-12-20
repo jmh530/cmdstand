@@ -1,0 +1,13 @@
+# model = hand_authored_model
+# method = sample
+# num_warmup = 1
+# num_samples = 2
+# thin = 1
+# save_warmup = 1
+# id = 1
+lp__,z.imag,other,z.real
+-1,-10,3,10
+# Adaptation terminated
+-2,-11,4,11
+-3,-12,5,12
+# Elapsed Time: 1 seconds

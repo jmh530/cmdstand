@@ -52,6 +52,139 @@ unittest
     assert(fit.column("m.2.3", DrawPhase.warmup).draws == [-23]);
 }
 
+/// One complex coefficient borrowed from a single phase of a sampling fit.
+struct ComplexColumn
+{
+    private string label;
+    private const(double)[] re, im;
+    private size_t chains;
+
+    /// Returns: Exact coefficient label without the .real or .imag suffix.
+    @property string name() const @safe @nogc { return label; }
+
+    /// Returns: A lazy random-access range of std.complex.Complex!double
+    /// values in fit order, with iterations contiguous within each chain.
+    @property auto draws() const @safe @nogc
+    {
+        import std.algorithm : map;
+        import std.complex : complex;
+        import std.range : zip;
+        return zip(re, im).map!(p => complex(p[0], p[1]));
+    }
+
+    /// Returns: One lazy range of complex values per chain in fit order,
+    /// including an empty range for each chain when the phase has no draws.
+    @property auto byChain() const @safe @nogc
+    {
+        import std.range : evenChunks;
+        return draws.evenChunks(chains);
+    }
+}
+
+/++ Params:
+        fit = Nonempty sampling fit containing both component columns.
+        name = Exact coefficient label including any one-based indices,
+            without the final .real or .imag suffix.
+        phase = Sampling by default, or saved warmup.
+    Returns: A ComplexColumn borrowing the two component slices. Reading a
+        draw constructs a complex value on demand without packing a new array.
+    Throws: CsvException for an empty fit or a missing component.
++/
+ComplexColumn complexColumn(const SampleFit fit, string name,
+                            DrawPhase phase = DrawPhase.sampling) @safe
+{
+    enforce!CsvException(fit.chainCount, "Cannot select a column from an empty fit");
+    // Both suffixes have the same length. Only the component slices escape.
+    enum realSuffix = ".real";
+    enum imagSuffix = ".imag";
+    static assert(realSuffix.length == imagSuffix.length);
+    char[128] scratch;
+    auto length = name.length + realSuffix.length;
+    scope char[] key = length <= scratch.length ? scratch[0 .. length] : new char[length];
+    key[0 .. name.length] = name[];
+    auto chain = fit.chain(0);
+    key[name.length .. $] = realSuffix;
+    auto re = chain.pooledColumn(key, phase == DrawPhase.warmup);
+    key[name.length .. $] = imagSuffix;
+    auto im = chain.pooledColumn(key, phase == DrawPhase.warmup);
+    return ComplexColumn(name, re, im, fit.chainCount);
+}
+
+///
+unittest
+{
+    import cmdstan.sampling : readSampleFit;
+    import std.complex : complex;
+
+    auto fit = readSampleFit("tests/fixtures/complex.csv");
+    auto z = fit.complexColumn("z");
+    assert(z.name == "z" && z.draws[0] == complex(11.0, -11.0));
+    assert(z.byChain[0][1] == complex(12.0, -12.0));
+    assert(fit.complexColumn("z", DrawPhase.warmup).draws[0] == complex(10.0, -10.0));
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory;
+    import cmdstan.sampling : readSampleFit;
+    import std.algorithm : equal;
+    import std.array : replicate;
+    import std.complex : complex;
+    import std.exception : assertThrown;
+    import std.file : readText, rmdirRecurse, write;
+    import std.path : buildPath;
+    import std.range : isRandomAccessRange;
+    import std.string : replace;
+
+    // Hand-authored CSV with reversed components separated by a scalar.
+    auto directory = newDirectory(null, "complex-column-");
+    scope (exit) rmdirRecurse(directory);
+    auto a = "tests/fixtures/complex.csv";
+    auto b = buildPath(directory, "second.csv");
+    auto first = readText(a);
+    write(b, first.replace("id = 1", "id = 2").replace("-11,4,11", "-21,4,21")
+                  .replace("-12,5,12", "-22,5,22").replace("-10,3,10", "-20,3,20"));
+    auto paths = [b, a];
+    auto fit = readSampleFit(paths);
+    auto z = fit.complexColumn("z");
+    static assert(isRandomAccessRange!(typeof(z.draws)));
+    assert(z.draws.equal([complex(21., -21.), complex(22., -22.),
+                          complex(11., -11.), complex(12., -12.)]));
+    assert(z.byChain.length == 2 && z.byChain[0].length == 2);
+    assert(z.byChain[0][1] == z.draws[1] && z.byChain[1][0] == z.draws[2]);
+    auto warm = fit.complexColumn("z", DrawPhase.warmup);
+    assert(warm.byChain[0][0] == complex(20., -20.) && warm.byChain[1][0] == complex(10., -10.));
+    assert(readSampleFit(paths, ["z"], []).complexColumn("z").draws.equal(z.draws));
+    foreach (label; ["z.real", "z.imag"])
+    {
+        auto partial = readSampleFit(paths, [label], []);
+        assertThrown!CsvException(partial.complexColumn("z"));
+        assert(partial.column(label).draws == fit.column(label).draws);
+    }
+    assertThrown!CsvException(fit.complexColumn("other"));
+    assertThrown!CsvException(SampleFit.init.complexColumn("z"));
+
+    // Warmup ran, but neither chain retained its warmup draws.
+    auto unsaved = first.replace("save_warmup = 1", "save_warmup = 0")
+                        .replace("-1,-10,3,10", "# Warmup omitted");
+    auto c = buildPath(directory, "unsaved.csv");
+    write(c, unsaved);
+    write(b, unsaved.replace("id = 1", "id = 2"));
+    auto samplingOnly = readSampleFit([c, b]);
+    assert(samplingOnly.complexColumn("z").draws.length == 4);
+    auto emptyWarmup = samplingOnly.complexColumn("z", DrawPhase.warmup);
+    assert(emptyWarmup.draws.empty && emptyWarmup.byChain.length == 2);
+    assert(emptyWarmup.byChain[0].empty && emptyWarmup.byChain[1].empty);
+
+    // Exercise both sides of the stack buffer boundary.
+    foreach (n; [123, 124])
+    {
+        auto label = "v".replicate(n);
+        write(b, first.replace("z.", label ~ "."));
+        assert(readSampleFit(b).complexColumn(label).draws.equal(fit.complexColumn("z").byChain[1]));
+    }
+}
+
 /++ Params:
         fit = Sampling fit to inspect.
         phase = Sampling by default, or saved warmup.
