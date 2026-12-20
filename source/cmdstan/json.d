@@ -10,6 +10,7 @@ import std.math : isInfinity, isNaN;
 import std.range.primitives : put;
 import std.stdio : File;
 import std.traits;
+import std.typecons : Tuple;
 
 /// Data that cannot be represented as a named Stan JSON input.
 class StanDataException : Exception
@@ -73,9 +74,12 @@ unittest
         sink = Destination for the JSON characters. If writing or validation fails,
             the sink may already contain an incomplete JSON object.
         data = Named values. Native arrays and `asStanArray` fields must be rectangular.
+            A std.typecons.Tuple field with at least two elements writes an object
+            with one-based positional keys, ignoring any D element names.
             Each std.complex.Complex value writes a real and imaginary pair in that order.
     Returns: Writes a single JSON object to sink.
-    Throws: StanDataException for unsupported JSON values, ragged arrays or
+    Throws: StanDataException for unsupported JSON values, ragged arrays,
+        complex values inside arrays of tuples (CmdStan 2.39 and 2.40 limitation), or
         a null class or interface used as a numerical view.
 +/
 void writeStanJson(Sink, T)(ref Sink sink, auto ref const T data)
@@ -85,10 +89,10 @@ if (!isSomeString!Sink)
         enforce!StanDataException(data.type == JSONType.object, "Stan data requires a named object");
     else
         static assert((is(T == struct) && !isInstanceOf!(StanArray, Unqual!T) &&
-                       !isInstanceOf!(Complex, Unqual!T)) ||
+                       !isInstanceOf!(Complex, Unqual!T) && !isInstanceOf!(Tuple, Unqual!T)) ||
                       isAssociativeArray!T, "Stan data requires a named object");
-    size_t[] shape;
-    writeValue(sink, data, "$", shape, 0);
+    auto shape = ValueShape("$");
+    writeValue(sink, data, shape, 0);
 }
 
 ///
@@ -109,6 +113,79 @@ unittest
     auto sink = appender!string;
     writeStanJson(sink, ["z": complex(1.5, -2.0)]);
     assert(sink.data == `{"z":[1.5,-2]}`);
+}
+
+///
+unittest
+{
+    import std.array : appender;
+    import std.typecons : tuple;
+    auto sink = appender!string;
+    auto row = tuple!("weight", "counts")(1.5, [2, 3]);
+    writeStanJson(sink, ["record": row]);
+    assert(sink.data == `{"record":{"1":1.5,"2":[2,3]}}`);
+    static assert(!__traits(compiles, writeStanJson(sink, row)));
+    auto singleton = tuple(1);
+    static assert(!__traits(compiles, writeStanJson(sink, ["x": singleton])));
+}
+
+unittest
+{
+    import std.array : appender;
+    import std.exception : collectException;
+    import std.typecons : tuple;
+    auto sink = appender!string;
+    auto a = tuple([1, 2], tuple(true, [3, 4, 5]));
+    auto b = tuple([6, 7], tuple(false, [8, 9, 10]));
+    writeStanJson(sink, ["rows": [a, b]]);
+    assert(sink.data == `{"rows":[{"1":[1,2],"2":{"1":1,"2":[3,4,5]}},` ~
+                        `{"1":[6,7],"2":{"1":0,"2":[8,9,10]}}]}`);
+    b[1][1] = [8, 9];
+    auto error = collectException!StanDataException(writeStanJson(sink, ["rows": [[a], [b]]]));
+    assert(error !is null && error.msg == "Ragged array at $.rows.2.2");
+}
+
+unittest
+{
+    import std.array : appender;
+    import std.exception : collectException;
+    import std.typecons : tuple;
+
+    struct Matrix
+    {
+        size_t[2] shape;
+        int opIndex(size_t[2] ij) const { return cast(int)(10 * ij[0] + ij[1]); }
+    }
+
+    auto sink = appender!string;
+    auto a = tuple(1, Matrix([2, 3]).asStanArray);
+    auto b = tuple(2, Matrix([2, 3]).asStanArray);
+    writeStanJson(sink, ["rows": [a, b]]);
+    assert(sink.data == `{"rows":[{"1":1,"2":[[0,1,2],[10,11,12]]},` ~
+                        `{"1":2,"2":[[0,1,2],[10,11,12]]}]}`);
+
+    // Check the second extent even when the first axis is empty.
+    foreach (rows; [size_t(2), size_t(0)])
+    {
+        a[1] = Matrix([rows, 3]).asStanArray;
+        b[1] = Matrix([rows, 2]).asStanArray;
+        auto error = collectException!StanDataException(writeStanJson(sink, ["rows": [a, b]]));
+        assert(error !is null && error.msg == "Ragged array at $.rows.2");
+    }
+}
+
+unittest
+{
+    import std.array : appender;
+    import std.complex : complex;
+    import std.exception : assertThrown;
+    import std.typecons : tuple;
+    auto sink = appender!string;
+    auto z = complex(1.5, -2.0);
+    writeStanJson(sink, ["x": tuple(1, [z])]);
+    assert(sink.data == `{"x":{"1":1,"2":[[1.5,-2]]}}`);
+    assertThrown!StanDataException(writeStanJson(sink, ["x": [tuple(1, z)]]));
+    assertThrown!StanDataException(writeStanJson(sink, ["x": [tuple(1, tuple(2, [z]))]]));
 }
 
 unittest
@@ -284,48 +361,82 @@ unittest
     }
 }
 
-private void extent(ref size_t[] shape, size_t depth, size_t length, string path)
+private struct ValueShape
 {
-    if (shape.length == depth) shape ~= length;
-    else enforce!StanDataException(shape[depth] == length, "Ragged array at " ~ path);
+    string path;
+    size_t[] dimensions;
+    // Reuse one independent shape per position across all tuples in an array.
+    ValueShape[] slots;
+    bool inTupleArray;
+
+    void extent(size_t depth, size_t length)
+    {
+        if (dimensions.length == depth) dimensions ~= length;
+        else enforce!StanDataException(dimensions[depth] == length, "Ragged array at " ~ path);
+    }
 }
 
-private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
-                               ref size_t[] shape, size_t depth)
+private void writeValue(S, T)(ref S sink, auto ref const T value, ref ValueShape shape, size_t depth)
 {
     static if (is(Unqual!T == JSONValue))
     {
         final switch (value.type)
         {
             case JSONType.object:
-                writeValue(sink, value.object, path, shape, depth); break;
+                writeValue(sink, value.object, shape, depth); break;
             case JSONType.array:
-                writeValue(sink, value.array, path, shape, depth); break;
+                writeValue(sink, value.array, shape, depth); break;
             case JSONType.integer:
-                writeValue(sink, value.integer, path, shape, depth); break;
+                writeValue(sink, value.integer, shape, depth); break;
             case JSONType.uinteger:
-                writeValue(sink, value.uinteger, path, shape, depth); break;
+                writeValue(sink, value.uinteger, shape, depth); break;
             case JSONType.float_:
-                writeValue(sink, value.floating, path, shape, depth); break;
+                writeValue(sink, value.floating, shape, depth); break;
             case JSONType.true_: case JSONType.false_:
-                writeValue(sink, value.boolean, path, shape, depth); break;
+                writeValue(sink, value.boolean, shape, depth); break;
             case JSONType.string:
                 enforce!StanDataException(value.str.among!("Inf", "-Inf", "Infinity", "-Infinity", "NaN"),
-                                          "Unsupported string at " ~ path);
-                extent(shape, depth, size_t.max, path);
+                                          "Unsupported string at " ~ shape.path);
+                shape.extent(depth, size_t.max);
                 put(sink, value.toString()); break;
             case JSONType.null_:
-                throw new StanDataException("Null at " ~ path);
+                throw new StanDataException("Null at " ~ shape.path);
         }
+    }
+    else static if (isInstanceOf!(Tuple, Unqual!T))
+    {
+        import std.conv : to;
+        enum tupleKey(size_t i) = `"` ~ to!string(i + 1) ~ `":`;
+        static assert(T.length >= 2, "Stan tuples require at least two elements");
+        if (!shape.slots.length)
+        {
+            shape.slots = new ValueShape[T.length];
+            foreach (i, ref slot; shape.slots)
+            {
+                slot.path = shape.path ~ "." ~ to!string(i + 1);
+                slot.inTupleArray = shape.inTupleArray || depth > 0;
+            }
+        }
+        put(sink, '{');
+        static foreach (i; 0 .. T.length)
+        {
+            static if (i) put(sink, ',');
+            put(sink, tupleKey!i);
+            writeValue(sink, value[i], shape.slots[i], 0);
+        }
+        put(sink, '}');
     }
     else static if (isInstanceOf!(Complex, Unqual!T))
     {
+        // stan-dev/stan#3437 affects CmdStan 2.39 and 2.40.
+        enforce!StanDataException(!shape.inTupleArray,
+            "Complex value in tuple array at " ~ shape.path ~ ". Use vector[2] and to_complex in Stan.");
         typeof(value.re)[2] pair = [value.re, value.im];
-        writeValue(sink, pair, path, shape, depth);
+        writeValue(sink, pair, shape, depth);
     }
     else static if (isIntegral!T || isFloatingPoint!T || isBoolean!T)
     {
-        extent(shape, depth, size_t.max, path); // A scalar leaf at this depth.
+        shape.extent(depth, size_t.max); // A scalar leaf at this depth.
         static if (isBoolean!T) put(sink, value ? '1' : '0');
         else static if (isFloatingPoint!T)
         {
@@ -341,25 +452,25 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
     }
     else static if (isArray!T && !isSomeString!T)
     {
-        extent(shape, depth, value.length, path);
+        shape.extent(depth, value.length);
         put(sink, '[');
         foreach (i, ref item; value)
         {
             if (i) put(sink, ',');
-            writeValue(sink, item, path, shape, depth + 1);
+            writeValue(sink, item, shape, depth + 1);
         }
         put(sink, ']');
     }
     else static if (isInstanceOf!(StanArray, Unqual!T))
     {
         static if (is(typeof(value.source) == class) || is(typeof(value.source) == interface))
-            enforce!StanDataException(value.source !is null, "Null numerical view at " ~ path);
+            enforce!StanDataException(value.source !is null, "Null numerical view at " ~ shape.path);
         auto lengths = value.source.shape;
         size_t[lengths.length] index;
         foreach (axis, length; lengths)
-            extent(shape, depth + axis, length, path);
+            shape.extent(depth + axis, length);
         static if (!isInstanceOf!(Complex, Unqual!(typeof(value.source[index]))))
-            extent(shape, depth + lengths.length, size_t.max, path);
+            shape.extent(depth + lengths.length, size_t.max);
         void writeAxis(size_t axis)()
         {
             put(sink, '[');
@@ -368,7 +479,7 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
                 if (i) put(sink, ',');
                 index[axis] = i;
                 static if (axis + 1 == lengths.length)
-                    writeValue(sink, value.source[index], path, shape, depth + lengths.length);
+                    writeValue(sink, value.source[index], shape, depth + lengths.length);
                 else writeAxis!(axis + 1)();
             }
             put(sink, ']');
@@ -377,7 +488,8 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
     }
     else static if (is(T == struct) || isAssociativeArray!T)
     {
-        enforce!StanDataException(depth == 0, "Unsupported object in array at " ~ path);
+        enforce!StanDataException(depth == 0 && !shape.inTupleArray,
+                                   "Unsupported object in array at " ~ shape.path);
         put(sink, '{');
         bool first = true;
         void field(U)(string key, auto ref const U item)
@@ -386,8 +498,8 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, string path,
             first = false;
             put(sink, JSONValue(key).toString());
             put(sink, ':');
-            size_t[] fieldShape;
-            writeValue(sink, item, path ~ "." ~ key, fieldShape, 0);
+            auto fieldShape = ValueShape(shape.path ~ "." ~ key);
+            writeValue(sink, item, fieldShape, 0);
         }
         static if (isAssociativeArray!T)
         {

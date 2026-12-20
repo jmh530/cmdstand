@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Write Phobos `Tuple` fields, nested tuples and rectangular arrays of tuples as Stan JSON data. Tuple elements use one-based positions even when named in D. Supply the Stan variable name through a struct field or a string-keyed associative array. [Tuple inputs](docs/manual.md#write-tuple-data)
+
 - Write Phobos `Complex` values, rectangular arrays and `asStanArray` views as Stan JSON data. Named complex values now serialize as `[real, imaginary]` instead of an object with `re` and `im` fields. Passing a bare `Complex` to `writeStanJson` now fails at compile time. Put the value in a named struct field or use a string-keyed associative array such as `writeStanJson(sink, ["z": z])`. [Complex inputs](docs/manual.md#write-complex-data)
 
 ## v0.4.0

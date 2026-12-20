@@ -894,6 +894,19 @@ void main(string[] args)
     data {
         complex z;
         complex_matrix[2, 3] Z;
+        tuple(real, tuple(int, vector[2])) settings;
+        array[2] tuple(real, vector[3]) records;
+    }
+    transformed data {
+        if (settings.1 != 1.5 || settings.2.1 != 7 ||
+            settings.2.2[1] != 8 || settings.2.2[2] != 9)
+            reject("Unexpected nested tuple");
+        for (i in 1:2) {
+            if (records[i].1 != i + 0.5) reject("Unexpected tuple scalar");
+            for (j in 1:3)
+                if (records[i].2[j] != 10 * i + j + (i - 1) * 0.25)
+                    reject("Unexpected tuple vector");
+        }
     }
     generated quantities {
         complex z_out = z;
@@ -933,12 +946,18 @@ void main(string[] args)
     }
     scope (exit) fixedModel.close();
     import std.complex : Complex, complex;
+    import std.typecons : Tuple, tuple;
     struct FixedData
     {
         Complex!double z;
         Complex!double[3][2] Z;
+        Tuple!(double, Tuple!(int, double[])) settings;
+        Tuple!(double, double[])[2] records;
     }
     FixedData fixedData;
+    fixedData.settings = tuple(1.5, tuple(7, [8.0, 9.0]));
+    // The first vector writes as JSON integers. The second requires promotion to real.
+    fixedData.records = [tuple(1.5, [11.0, 12.0, 13.0]), tuple(2.5, [21.25, 22.25, 23.25])];
     fixedData.z = complex(7.5, -8.25);
     foreach (i, ref row; fixedData.Z)
         foreach (j, ref element; row)
