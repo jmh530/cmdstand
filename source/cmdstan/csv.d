@@ -401,7 +401,7 @@ struct ChainDraws
         return DrawView(shape, pooled.steps, pooled.buffer[offset .. $ - (chains - chainIndex - 1) * count]);
     }
 
-    package(cmdstan) const(double)[] pooledColumn(string name, bool warming) const @safe
+    package(cmdstan) const(double)[] pooledColumn(scope const(char)[] name, bool warming) const @safe
     {
         auto index = columnIndex(name);
         auto count = chains * (warming ? savedWarmup : savedSamples);
@@ -409,10 +409,10 @@ struct ChainDraws
         return buffer[index * count .. (index + 1) * count];
     }
 
-    private size_t columnIndex(string name) const @safe
+    private size_t columnIndex(scope const(char)[] name) const @safe
     {
         auto index = name in indices;
-        enforce!CsvException(index !is null, "Unknown CmdStan column " ~ name);
+        if (!index) throw new CsvException("Unknown CmdStan column " ~ name.idup);
         return *index;
     }
 

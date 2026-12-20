@@ -99,6 +99,25 @@ beta.1,4,2.5819889,1.3,4,6.7
 beta.2,2,0,2,2,2
 ```
 
+## Read complex draws
+
+For a Stan `complex z` and `complex_matrix[2, 3] Z`, use the coefficient name without its final `.real` or `.imag` suffix. CSV indices start at one. D range indices start at zero.
+
+```d
+import cmdstan : complexColumn, DrawPhase;
+import std.algorithm : map;
+
+auto z = fit.complexColumn("z");
+auto first = z.byChain[0][0];
+auto power = z.draws.map!(x => x.re * x.re + x.im * x.im);
+auto corner = fit.complexColumn("Z.2.3");
+auto warmup = fit.complexColumn("z", DrawPhase.warmup);
+```
+
+`draws` is a lazy random-access range in fit order. Each access constructs a `std.complex.Complex!double` from the two borrowed component columns. `byChain` preserves chain boundaries, including one empty range per chain when no warmup draws were saved. Keep the column for repeated access. Both ranges retain the underlying phase storage.
+
+When reopening a subset, select `["z", "Z.2.3.*"]` to keep both components of each coefficient. If either component is missing, `complexColumn` throws `CsvException`. You can still use `fit.column("z.real")` for a retained real component. Use the scalar columns separately for diagnostics such as R-hat.
+
 ## Compute R-hat
 
 Use the chain traces for one scalar coefficient. The default column accessor selects sampling draws and excludes saved warmup.
@@ -239,7 +258,7 @@ assert(selected.shape == [2, 3] && selected[1, 2] == 123);
 
 The runtime-rank selector uses one argument per logical axis. The two ranges in the last example determine the Mir result rank at compile time. All these views share the fit's read-only numerical storage. Retaining a view can keep the entire phase allocation alive. For a structured variable in one chain of a multi-chain fit, use `series` or strided indexing. Its `storage` span includes intervening chains and `data` throws when that span has gaps.
 
-Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Complex and tuple outputs can be read by exact CSV column label on a chain. Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
+Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Read individual complex and tuple components by exact CSV label or [pair the components of a complex coefficient](#read-complex-draws). Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
 
 Use `fit.samplerDiagnostics()` to inspect divergent transitions, maximum-depth hits, acceptance, step sizes, leapfrog steps and energies in the retained HMC draws. Each entry in `diagnostics.chains` identifies its chain. For example, `diagnostics.totalDivergences` counts divergences across chains and `diagnostics.minimumEbfmi` gives the lowest chain E-BFMI. Inspect `.isNull` before reading `.get` when a statistic may be unavailable, such as E-BFMI for constant energy or a tree-depth count for static HMC.
 

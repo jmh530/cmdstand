@@ -51,7 +51,7 @@ writeStanJson("data.json", data);
 
 Use the same struct with `model.sample(data, options)`. For a strided complex matrix, wrap a numerical view with `asStanArray` to serialize it without packing a copy. A bare complex number cannot name a Stan variable. Use a struct field or a string-keyed associative array such as `["z": data.z]`.
 
-For output, use the exact CSV labels, for example `fit.column("z.real")` and `fit.column("z.imag")` for a complex parameter named `z`.
+For a complex parameter named `z`, use [`fit.complexColumn("z")`](draws.md#read-complex-draws) to read complex draws or `fit.column("z.real")` and `fit.column("z.imag")` to read the components separately.
 
 ## Write tuple data
 
