@@ -55,11 +55,22 @@ for chain, stats in enumerate(reported):
 # Use CmdStanPy's own variable reshaper directly on the fixed-parameter CSV.
 # Its header records requested warmup but its sampler emits no warmup rows.
 header, values = stanio.read_csv(str(parent / "fixed-draws.csv"))
-matrices = stanio.parse_header(header)["A"].extract_reshape(values[0])
+variables = stanio.parse_header(header)
+matrices = variables["A"].extract_reshape(values[0])
 assert matrices.shape == (2, 2, 3, 4)
 for group, row, column in np.ndindex(2, 3, 4):
     expected = 100 * (group + 1) + 10 * (row + 1) + column + 1
     np.testing.assert_array_equal(matrices[:, group, row, column], [expected, expected])
+
+# StanIO reconstructs whole tuples. Check the same members accessed by CSV path in D.
+nested = variables["t_out"].extract_reshape(values[0])
+records = variables["records_out"].extract_reshape(values[0])
+assert nested.shape == (2,) and records.shape == (2, 2)
+for draw in range(2):
+    matrix, z = nested[draw][1]
+    np.testing.assert_array_equal(matrix, [[11, 12, 13], [21, 22, 23]])
+    assert z == 7.5 - 8.25j
+    np.testing.assert_array_equal(records[draw, 1][1], [21.25, 22.25, 23.25])
 
 # The prediction run supplied the fitted chains in reverse order, with saved warmup.
 for i, source in enumerate(reversed(paths)):

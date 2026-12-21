@@ -246,10 +246,42 @@ struct ChainDraws
             indices[label] = names.length;
             names ~= label;
         }
+        if (incomplete.length)
+            checkTupleSelection(source, destinations, nextIndex);
         model.validate();
         sampler.validate();
         enforce!CsvException(names.length, "Selection retained no columns");
         return destinations;
+    }
+
+    // A partial tuple can still contain complete dense members. Track only
+    // retained members of affected variables, reusing the base-name map.
+    private void checkTupleSelection(const(string)[] source, const(size_t)[] destinations,
+                                     size_t[string] nextIndex)
+    {
+        import std.string : indexOfAny;
+        bool found;
+        foreach (label; names)
+        {
+            auto member = tupleMember(label);
+            if (!member.length || label[0 .. label.indexOfAny(".:")] !in incomplete) continue;
+            nextIndex[member] = size_t.max;
+            found = true;
+        }
+        if (!found) return;
+        // Check the original header. A missing final row or column can
+        // otherwise make a matrix appear to have a smaller valid shape.
+        foreach (i, label; source)
+        {
+            auto member = tupleMember(label);
+            if (!member.length) continue;
+            if (auto next = member in nextIndex)
+            {
+                if (destinations[i] == size_t.max || (*next != size_t.max && *next != i))
+                    incomplete[member] = true;
+                *next = i + 1;
+            }
+        }
     }
 
     package(cmdstan) void reserve(size_t totalChains)
@@ -332,7 +364,8 @@ struct ChainDraws
     }
 
     /++ Params:
-            name = Base CSV variable name without indices.
+            name = Base CSV variable name or a dense tuple member path such as
+                t:2 or records.1:2. Array indices and tuple positions are one-based.
         Returns: A sampling view sharing the chain's numeric storage. Shape and
             element strides include the iteration axis first. The header must
             describe a scalar or a contiguous dense block of one-based numeric indices.
@@ -353,7 +386,8 @@ struct ChainDraws
     }
 
     /++ Params:
-            name = Base CSV variable name without indices.
+            name = Base CSV variable name or a dense tuple member path such as
+                t:2 or records.1:2. Array indices and tuple positions are one-based.
         Returns: A shared read-only view with the same variable axes as variable().
             Its first extent is zero when warmup was discarded.
         Throws: CsvException for an unknown variable or unsupported layout.
@@ -423,10 +457,39 @@ struct ChainDraws
     }
 }
 
+// Keep array indices before the last tuple slot. Only the indices
+// following that slot describe the shape of the selected member.
+private string tupleMember(string label) @safe
+{
+    import std.string : lastIndexOf;
+    auto slot = label.lastIndexOf(':');
+    if (slot < 0) return null;
+    auto dot = label[slot .. $].indexOf('.');
+    return dot < 0 ? label : label[0 .. slot + dot];
+}
+
+private void checkDenseName(string name) @safe
+{
+    import std.string : indexOfAny;
+    auto split = name.indexOfAny(".:");
+    enforce!CsvException(name.length && split != 0, "Expected a variable name: " ~ name);
+    if (split < 0) return;
+
+    // A qualified name must end at a tuple slot, never at an array index.
+    auto suffix = name[split .. $];
+    char separator;
+    while (suffix.length)
+    {
+        separator = suffix[0];
+        enforce!CsvException(separator == ':' || separator == '.', "Invalid tuple path: " ~ name);
+        readIndex(suffix, separator);
+    }
+    enforce!CsvException(separator == ':', "Expected a tuple member: " ~ name);
+}
+
 private DrawView denseView(const(string)[] names, string name, const(double)[] buffer, size_t count) @safe
 {
-    enforce!CsvException(name.length && name.indexOf('.') < 0 && name.indexOf(':') < 0,
-                         "Expected a base variable name: " ~ name);
+    checkDenseName(name);
     auto prefix = name ~ ".";
     size_t first = names.length, width;
     foreach (i, label; names)
@@ -470,11 +533,11 @@ private DrawView denseView(const(string)[] names, string name, const(double)[] b
     return DrawView(shape, strides, buffer[first * count .. (first + width) * count]);
 }
 
-// Consume one canonical, positive decimal index, including its leading dot.
-private size_t readIndex(ref string suffix) @safe
+// Consume one canonical, positive decimal index, including its leading separator.
+private size_t readIndex(ref string suffix, char separator = '.') @safe
 {
     import std.ascii : isDigit;
-    enforce!CsvException(suffix.length >= 2 && suffix[0] == '.' &&
+    enforce!CsvException(suffix.length >= 2 && suffix[0] == separator &&
                          suffix[1] >= '1' && suffix[1] <= '9', "Expected CSV index: " ~ suffix);
     size_t value, i = 1;
     while (i < suffix.length && isDigit(suffix[i]))
@@ -537,6 +600,17 @@ unittest
     assert(c.column("hi")[0] == double.infinity && c.column("lo")[0] == -double.infinity);
     assert(isNaN(c.column("n")[0]));
     assert(c.column("theta")[0] == 1 + double.epsilon && !c.warmupCount);
+    // Hand-authored nested tuple with an array index before the final slot.
+    auto tuples = fixture(config ~ "t:1.2:2.1,t:1.2:2.2,t:1.2:20,t:3.real,t:3.imag\n5,6,7,8,9");
+    assert(tuples.variable("t:1.2:2").series(1) is tuples.column("t:1.2:2.2"));
+    assert(tuples.variable("t:1.2:20").series() == [7]);
+    foreach (name; ["t", "t:1", "t:1.2", "t:1.2:2.1", "t:3"])
+        assertThrown!CsvException(tuples.variable(name));
+    foreach (bad; [":1", "t:0", "t:01", "t:", "t.0:1", "t::2", "t:1x:2", "t:18446744073709551616"])
+    {
+        auto malformed = fixture(config ~ bad ~ "\n1");
+        assertThrown!CsvException(malformed.variable(bad));
+    }
     auto vectorChain = fixture(config ~ "v.1,v.2,vv.1\n7,8,9");
     auto vector = vectorChain.variable("v");
     assert(vector.shape == [1, 2] && vector.strides == [1, 1]);
@@ -825,7 +899,7 @@ struct MethodTable
     }
 
     /++ Params:
-            name = Base name of a scalar or dense indexed variable.
+            name = Base name or one-based tuple member path of a scalar or dense indexed variable.
         Returns: Read-only view with row as its first axis, followed by Stan dimensions.
         Throws: CsvException for an unknown name or unsupported column layout.
     +/

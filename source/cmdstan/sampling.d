@@ -523,8 +523,8 @@ unittest
             rules apply. Defaults to all such columns. Pass [] to omit them.
     Returns: A fit owning the selected sampling and warmup draws in header order.
         The reader validates every field and retains the original file paths.
-        Use column for partially selected variables. Structured access requires
-        all their coefficients.
+        Use column for individual coefficients. A dense tuple member requires
+        all its own coefficients, even when other members are omitted.
     Throws: CsvException for invalid selectors, an empty output header or malformed
         CSV. SamplingException for an empty path list, empty path or incompatible chains.
         File errors propagate from Phobos.

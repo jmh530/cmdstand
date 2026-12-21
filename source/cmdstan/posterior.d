@@ -405,7 +405,9 @@ struct FitVariable(int rank = -1)
             Omit for runtime-rank access. Use 0 for a scalar, 1 for a vector-shaped
             variable and 2 for a matrix-shaped variable.
         fit = Nonempty sampling fit.
-        name = Base name of a dense variable or exact scalar diagnostic name.
+        name = Base name, exact scalar diagnostic name or dense tuple member path.
+            Use one-based CSV indices and tuple positions, such as records.2:1.
+            Only dimensions after the final tuple position contribute to rank.
         phase = Sampling by default, or saved warmup.
     Returns: A read-only variable sharing the packed phase and keeping it alive.
         The header establishes indexed extents and cannot distinguish declarations
@@ -473,6 +475,56 @@ unittest
 
     auto scalar = fit.variable("lp__");
     assert(scalar.at(0).storage is scalar.storage[0 .. 1]);
+}
+
+unittest
+{
+    import cmdstan.internal.workspace : newDirectory;
+    import cmdstan.sampling : readSampleFit;
+    import std.exception : assertThrown;
+    import std.file : readText, rmdirRecurse, write;
+    import std.path : buildPath;
+    import std.string : replace;
+
+    // Adapt the hand-authored matrix fixture to two chains of tuple records.
+    auto directory = newDirectory(null, "tuple-draws-");
+    scope (exit) rmdirRecurse(directory);
+    auto a = buildPath(directory, "a.csv");
+    auto b = buildPath(directory, "b.csv");
+    auto first = "# model = records_model\n" ~ readText("tests/fixtures/matrix.csv")
+        .replace("lp__", "r.2:1").replace("m.", "r.2:2.");
+    write(a, first);
+    write(b, first.replace("id = 7", "id = 2").replace("123", "456").replace("-23", "-56"));
+    auto paths = [b, a];
+    auto full = readSampleFit(paths);
+    auto m = full.variable!2("r.2:2");
+    assert(m.shape == [2, 2, 2, 3]);
+    assert(m.element(1, 2).draws is full.column("r.2:2.2.3").draws);
+    assert(m.byChain[0][1][1, 2] == 456 && m.at(1, 1)[1, 2] == 123);
+    assert(full.variable!0("r.2:1").draws is full.column("r.2:1").draws);
+    assertThrown!CsvException(full.variable!1("r.2:2"));
+    assertThrown!CsvException(full.variable("r.2"));
+
+    auto selected = readSampleFit(paths, ["r.2:2.*"], []);
+    assert(selected.variable("r.2:2").storage == m.storage);
+    assert(selected.chain(1).variable("r.2:2").series(1, 2) == [23, 123]);
+    assert(selected.variable!2("r.2:2", DrawPhase.warmup).element(1, 2).draws == [-56, -23]);
+    assert(selected.chain(0).warmupVariable("r.2:2").series(1, 2) == [-56]);
+
+    // Both subsets would form smaller valid matrices after filtering.
+    foreach (pattern; ["r.2:2.*.1", "r.2:2.1.*"])
+    {
+        auto partial = readSampleFit(paths, ["r.2:1", pattern], []);
+        assert(partial.variable!0("r.2:1").draws == full.column("r.2:1").draws);
+        assert(partial.column("r.2:2.1.1").draws == full.column("r.2:2.1.1").draws);
+        assertThrown!CsvException(partial.variable("r.2:2"));
+        assertThrown!CsvException(partial.chain(0).warmupVariable("r.2:2"));
+    }
+
+    // Filtering out an unrelated column cannot repair an interrupted block.
+    write(a, first.replace("r.2:1,r.2:2.1.1", "r.2:2.1.1,other"));
+    auto gap = readSampleFit([a], ["r.2:2.*"], []);
+    assertThrown!CsvException(gap.variable("r.2:2"));
 }
 
 /++ Params:

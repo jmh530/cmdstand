@@ -917,11 +917,15 @@ void main(string[] args)
         real x = 42;
         vector[3] v;
         matrix[2, 3] m;
+        tuple(real, tuple(matrix[2, 3], complex)) t_out;
+        array[2] tuple(real, vector[3]) records_out = records;
+        tuple(vector[0], real) sparse_out = (rep_vector(0, 0), singleton.1);
         array[2] matrix[3, 4] A;
         for (j in 1:3) {
             v[j] = 100 + j;
             for (i in 1:2) m[i, j] = 10 * i + j;
         }
+        t_out = (x, (m, z));
         for (g in 1:2)
             for (r in 1:3)
                 for (c in 1:4) A[g, r, c] = 100 * g + 10 * r + c;
@@ -1017,6 +1021,21 @@ void main(string[] args)
             assert(m.series(i, j) is fixedChain.column("m." ~ (i + 1).to!string ~ "." ~ (j + 1).to!string));
         }
     }
+    // The empty vector emits no columns. The scalar retains its original slot.
+    import std.exception : assertThrown;
+    assertThrown!CsvException(fixedFit.variable("sparse_out:1"));
+    auto secondSlot = fixedFit.variable!0("sparse_out:2");
+    assert(secondSlot.draws is fixedFit.column("sparse_out:2").draws);
+    assert(secondSlot.draws == [7.25, 7.25]);
+    auto member = fixedFit.variable!2("t_out:2:1");
+    assert(member.shape == [1, 2, 2, 3]);
+    assert(member.storage == fixedFit.variable("m").storage);
+    assert(member.element(1, 2).draws is fixedFit.column("t_out:2:1.2.3").draws);
+    assert(fixedFit.complexColumn("t_out:2:2").draws[0] == fixedData.z);
+    auto subset = readSampleFit([fixedCsv], ["t_out:2:1.*", "records_out.2:2.*"], []);
+    assert(subset.variable("t_out:2:1").storage == member.storage);
+    auto record = subset.variable!1("records_out.2:2");
+    assert(record.shape == [1, 2, 3] && record.at(0)[2] == 23.25);
     auto importedFixedFit = readSampleFit(fixedCsv);
     auto selected = readSampleFit([fixedCsv], ["A.1.1.1", "m"]);
     assert(selected.column("A.1.1.1").draws == importedFixedFit.column("A.1.1.1").draws);

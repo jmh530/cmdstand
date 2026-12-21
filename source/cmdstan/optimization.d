@@ -120,6 +120,17 @@ unittest
     auto result = readOptimization(path);
     assert(result.converged && result.terminationCode == 31);
     assert(result.estimate("b.2") == 5 && result.iterations.variable("b").series(0) == [1,4]);
+
+    // Hand-authored optimizer history with a vector in the second tuple slot.
+    write(path, prefix ~ "lp__,converged__,t:1,t:2.1,t:2.2,t:2.3\n" ~
+          "-3,0,7,11,12,13\n-1,31,8,21,22,23\n");
+    auto table = readOptimization(path).iterations;
+    auto member = table.variable("t:2");
+    assert(member.shape == [2, 3] && member.strides == [1, 2]);
+    assert(member.series(2) is table.column("t:2.3"));
+    assert(member.series(2) == [13, 23]);
+    assertThrown!CsvException(table.variable("t"));
+
     foreach (body; [header, header ~ "1,0,0\n", header ~ "1,no,3,4\n",
                     header ~ "1,0,3,4\n", header ~ "1,-1,3,4\n", "lp__,lp__\n0,0\n",
                     header ~ "-3,nan,1,2\n-1,31,4,5\n", header ~ "-3,31,1,2\n-1,40,4,5\n",
