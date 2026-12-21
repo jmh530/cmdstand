@@ -99,6 +99,26 @@ beta.1,4,2.5819889,1.3,4,6.7
 beta.2,2,0,2,2,2
 ```
 
+## Read tuple members
+
+Use the CSV path through the last tuple position to read a scalar, vector or matrix member. For a Stan declaration such as `tuple(real, vector[3], tuple(matrix[2, 3], complex)) t;`, each colon selects a one-based tuple position.
+
+```d
+import cmdstan : column, complexColumn, variable;
+
+auto weight = fit.column("t:1");
+auto coefficients = fit.variable!1("t:2");
+auto matrix = fit.variable!2("t:3:1");
+auto z = fit.complexColumn("t:3:2");
+assert(matrix.element(1, 2).draws is fit.column("t:3:1.2.3").draws);
+```
+
+Dots before a tuple position select array elements. For `array[2] tuple(real, vector[3]) records;`, `fit.variable!1("records.2:2")` reads the second record's vector. Only dimensions after the final tuple position count toward the rank. CSV indices start at one and D indices into the returned view start at zero.
+
+To reopen just that vector, use `readSampleFit(paths, ["records.2:2.*"], [])`. The view requires all three coefficients in their original contiguous order. Other records and members can be omitted. If you keep only one coefficient, access it by its exact label with `fit.column("records.2:2.1")`.
+
+Use `fit.variable("t:3:1", DrawPhase.warmup)` for saved warmup or `chain.warmupVariable("t:3:1")` for one chain. A tuple has no single dense shape. Select an individual member. A member with no CSV columns cannot be recovered, and later members keep their original positions.
+
 ## Read complex draws
 
 For a Stan `complex z` and `complex_matrix[2, 3] Z`, use the coefficient name without its final `.real` or `.imag` suffix. CSV indices start at one. D range indices start at zero.
@@ -258,7 +278,7 @@ assert(selected.shape == [2, 3] && selected[1, 2] == 123);
 
 The runtime-rank selector uses one argument per logical axis. The two ranges in the last example determine the Mir result rank at compile time. All these views share the fit's read-only numerical storage. Retaining a view can keep the entire phase allocation alive. For a structured variable in one chain of a multi-chain fit, use `series` or strided indexing. Its `storage` span includes intervening chains and `data` throws when that span has gaps.
 
-Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Read individual complex and tuple components by exact CSV label or [pair the components of a complex coefficient](#read-complex-draws). Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
+Inspect `fit.variableNames` and `fit.samplerColumnNames` to discover available outputs. Read individual components by exact CSV label, [select a dense tuple member](#read-tuple-members) or [pair the components of a complex coefficient](#read-complex-draws). Variables with zero-length dimensions emit no columns, so a CSV cannot establish their presence or shape. `fit.chain(i).metadata` reports sampler settings; `fit.chain(i).timing` reports the recorded phase durations in seconds when available.
 
 Use `fit.samplerDiagnostics()` to inspect divergent transitions, maximum-depth hits, acceptance, step sizes, leapfrog steps and energies in the retained HMC draws. Each entry in `diagnostics.chains` identifies its chain. For example, `diagnostics.totalDivergences` counts divergences across chains and `diagnostics.minimumEbfmi` gives the lowest chain E-BFMI. Inspect `.isNull` before reading `.get` when a statistic may be unavailable, such as E-BFMI for constant energy or a tree-depth count for static HMC.
 

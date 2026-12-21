@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read a dense tuple member with `fit.variable!2("t:3:1")` or `chain.variable("t:3:1")`. Nested members and individual records in tuple arrays share the existing draw storage. [Tuple draws](docs/draws.md#read-tuple-members)
+
 - Read a complex scalar or indexed coefficient with `fit.complexColumn("z")`. Access pooled draws or individual chains without copying the real and imaginary columns. [Complex draws](docs/draws.md#read-complex-draws)
 
 - Write Phobos `Tuple` fields as Stan JSON data. The writer supports single-element tuples, nested tuples and rectangular arrays of tuples. Tuple elements use one-based positions even when named in D. Supply the Stan variable name through a struct field or a string-keyed associative array. [Tuple inputs](docs/manual.md#write-tuple-data)
