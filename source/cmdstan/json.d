@@ -74,7 +74,7 @@ unittest
         sink = Destination for the JSON characters. If writing or validation fails,
             the sink may already contain an incomplete JSON object.
         data = Named values. Native arrays and `asStanArray` fields must be rectangular.
-            A std.typecons.Tuple field with at least two elements writes an object
+            A nonempty std.typecons.Tuple field writes an object
             with one-based positional keys, ignoring any D element names.
             Each std.complex.Complex value writes a real and imaginary pair in that order.
     Returns: Writes a single JSON object to sink.
@@ -125,8 +125,29 @@ unittest
     writeStanJson(sink, ["record": row]);
     assert(sink.data == `{"record":{"1":1.5,"2":[2,3]}}`);
     static assert(!__traits(compiles, writeStanJson(sink, row)));
-    auto singleton = tuple(1);
-    static assert(!__traits(compiles, writeStanJson(sink, ["x": singleton])));
+}
+
+///
+unittest
+{
+    import std.array : appender;
+    import std.typecons : tuple;
+    auto sink = appender!string;
+    // Stan declares a one-element tuple with a trailing comma.
+    writeStanJson(sink, ["x": tuple(7.25)]);
+    assert(sink.data == `{"x":{"1":7.25}}`);
+}
+
+unittest
+{
+    import std.array : appender;
+    import std.typecons : tuple;
+    auto sink = appender!string;
+    Tuple!() emptyTuple;
+    static assert(!__traits(compiles, writeStanJson(sink, ["x": emptyTuple])));
+    auto row = tuple!("value")(tuple(1));
+    writeStanJson(sink, ["rows": [row]]);
+    assert(sink.data == `{"rows":[{"1":{"1":1}}]}`);
 }
 
 unittest
@@ -407,7 +428,7 @@ private void writeValue(S, T)(ref S sink, auto ref const T value, ref ValueShape
     {
         import std.conv : to;
         enum tupleKey(size_t i) = `"` ~ to!string(i + 1) ~ `":`;
-        static assert(T.length >= 2, "Stan tuples require at least two elements");
+        static assert(T.length > 0, "Stan tuples require at least one element");
         if (!shape.slots.length)
         {
             shape.slots = new ValueShape[T.length];

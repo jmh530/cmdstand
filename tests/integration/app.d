@@ -894,6 +894,7 @@ void main(string[] args)
     data {
         complex z;
         complex_matrix[2, 3] Z;
+        tuple(real,) singleton;
         tuple(real, tuple(int, vector[2])) settings;
         array[2] tuple(real, vector[3]) records;
     }
@@ -909,6 +910,7 @@ void main(string[] args)
         }
     }
     generated quantities {
+        real singleton_value = singleton.1;
         complex z_out = z;
         complex_matrix[2, 3] Z_out = Z;
         real included_value = centered(8);
@@ -951,10 +953,12 @@ void main(string[] args)
     {
         Complex!double z;
         Complex!double[3][2] Z;
+        Tuple!double singleton;
         Tuple!(double, Tuple!(int, double[])) settings;
         Tuple!(double, double[])[2] records;
     }
     FixedData fixedData;
+    fixedData.singleton = tuple(7.25);
     fixedData.settings = tuple(1.5, tuple(7, [8.0, 9.0]));
     // The first vector writes as JSON integers. The second requires promotion to real.
     fixedData.records = [tuple(1.5, [11.0, 12.0, 13.0]), tuple(2.5, [21.25, 22.25, 23.25])];
@@ -977,6 +981,8 @@ void main(string[] args)
     fixedOptions.thin = 2;
     fixedOptions.saveWarmup = true;
     auto fixedFit = fixedModel.sample(fixedData, fixedOptions);
+    assert(fixedChain.column("singleton_value") == [7.25, 7.25]);
+    assert(fixedFit.column("singleton_value").draws == [7.25, 7.25]);
     auto zOut = fixedFit.complexColumn("z_out");
     assert(zOut.draws.length == 2 && zOut.draws[0] == fixedData.z);
     auto warmZ = fixedFit.complexColumn("z_out", DrawPhase.warmup);
