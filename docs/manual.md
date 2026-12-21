@@ -66,7 +66,9 @@ writeStanJson("data.json", ["records": records]);
 // {"records":[{"1":1.5,"2":[11,12,13]},{"1":2.5,"2":[21,22,23]}]}
 ```
 
-Each tuple needs at least two elements. Stan uses their positions, starting at one, even if you name the elements in D. You can nest tuples and use different vector lengths in different positions. Within an array of tuples, each position must keep the same shape across all records. For example, `Ragged array at $.records.2` means the second element varies in shape.
+For a single element, Stan requires a trailing comma in the type declaration. Declare `tuple(real,) x;` in Stan and pass `["x": tuple(7.25)]` in D. The writer emits `{"x":{"1":7.25}}`. Empty tuples are rejected at compile time.
+
+Stan numbers tuple elements from one, even if you name them in D. You can nest tuples and use different vector lengths in different positions. Within an array of tuples, each position must keep the same shape across all records. For example, `Ragged array at $.records.2` means the second element varies in shape.
 
 CmdStan 2.39.0 and 2.40.0 can silently misread complex values inside arrays of tuples ([Stan issue 3437](https://github.com/stan-dev/stan/issues/3437)). The writer raises `StanDataException` when it encounters a Phobos `Complex` there. It cannot infer the model type from a numeric pair or an existing JSON file. To pass a complex number in the second position, declare that position as `vector[2]` in Stan, supply `[realPart, imaginaryPart]` in D and use `to_complex(records[i].2[1], records[i].2[2])` in transformed data.
 
