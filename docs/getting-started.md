@@ -83,4 +83,4 @@ Call `sample` again on the same model to reuse the executable. The fit owns its 
 
 The DUB package is `cmdstand`. Import `cmdstan` in your D code. To use a local checkout, add `"cmdstand": {"path": "../cmdstand"}` under `dependencies` in your application's `dub.json`, adjusting the path to the checkout.
 
-Once v0.1.0 is published in the DUB registry, run `dub add cmdstand@0.1.0` from your project. For Mir input and output slices, use `dub add cmdstand:mir@0.1.0`. The [inference walkthrough](inference-workflow.md) includes a complete standalone DUB application that fits a model, checks its chains and predicts from the saved files in a second process.
+To install from the DUB registry, run `dub add cmdstand` from your project. For Mir input and output slices, use `dub add cmdstand:mir`. The [inference walkthrough](inference-workflow.md) includes a complete standalone DUB application that fits a model, checks its chains and predicts from the saved files in a second process.
