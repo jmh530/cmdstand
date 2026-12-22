@@ -2,13 +2,17 @@
 
 ## Unreleased
 
+## v0.5.0
+
 - Read a dense tuple member with `fit.variable!2("t:3:1")` or `chain.variable("t:3:1")`. Nested members and individual records in tuple arrays share the existing draw storage. [Tuple draws](docs/draws.md#read-tuple-members)
 
 - Read a complex scalar or indexed coefficient with `fit.complexColumn("z")`. Access pooled draws or individual chains without copying the real and imaginary columns. [Complex draws](docs/draws.md#read-complex-draws)
 
-- Write Phobos `Tuple` fields as Stan JSON data. The writer supports single-element tuples, nested tuples and rectangular arrays of tuples. Tuple elements use one-based positions even when named in D. Supply the Stan variable name through a struct field or a string-keyed associative array. [Tuple inputs](docs/manual.md#write-tuple-data)
+- Write Phobos `Tuple` fields as Stan JSON data. The writer supports single-element tuples, nested tuples and rectangular arrays of tuples. Tuple elements use one-based positions even when named in D. Passing a bare `Tuple` to `writeStanJson` now fails at compile time. Supply the Stan variable name through a struct field or a string-keyed associative array such as `writeStanJson(sink, ["x": tuple(7.25)])`. [Tuple inputs](docs/manual.md#write-tuple-data)
 
 - Write Phobos `Complex` values, rectangular arrays and `asStanArray` views as Stan JSON data. Named complex values now serialize as `[real, imaginary]` instead of an object with `re` and `im` fields. Passing a bare `Complex` to `writeStanJson` now fails at compile time. Put the value in a named struct field or use a string-keyed associative array such as `writeStanJson(sink, ["z": z])`. [Complex inputs](docs/manual.md#write-complex-data)
+
+- The default branch is now `master`. Change Git references from `main` to `master` and change DUB selections that track `~main` to `~master`. Tagged releases are unaffected.
 
 ## v0.4.0
 

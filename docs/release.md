@@ -4,28 +4,28 @@
 
 - [ ] Compare the last published tag with the proposed release. Check that [CHANGELOG.md](../CHANGELOG.md) covers the changes, including any migration steps.
 - [ ] Move the entries for this release from `## Unreleased` to a heading matching the intended tag, such as `## v0.3.0`. Leave later work under `## Unreleased`.
-- [ ] Obtain approval for the preparation commit and its push separately. Once the change reaches `main`, fetch from origin and verify the versioned entry at the exact remote commit before handing off release notes or tagging. If the section is missing or contains no release entries, stop and correct the changelog first.
+- [ ] Obtain approval for the preparation commit and its push separately. Once the change reaches `master`, fetch from origin and verify the versioned entry at the exact remote commit before handing off release notes or tagging. If the section is missing or contains no release entries, stop and correct the changelog first.
 
 ## Verify the candidate
 
-- [ ] Record the full commit ID of the merged release candidate. Check the workflow for that commit on `main`. The 16 jobs cover standalone core and optional Mir consumers across the supported compiler matrix, and actual installation and inference against CmdStan 2.39.0 and 2.40.0 on Linux, macOS and Windows. Each integration job checks the decoded results against CmdStanPy. [Workflow](../.github/workflows/ci.yml)
+- [ ] Record the full commit ID of the merged release candidate. Check the workflow for that commit on `master`. The 16 jobs cover standalone core and optional Mir consumers across the supported compiler matrix, and actual installation and inference against CmdStan 2.39.0 and 2.40.0 on Linux, macOS and Windows. Each integration job checks the decoded results against CmdStanPy. [Workflow](../.github/workflows/ci.yml)
 - [ ] From a clean checkout of that commit, generate the core and Mir references. Open `docs/cmdstan.html` and `docs/cmdstan.mir.html` and check the links from the core index. Run the first Bernoulli example. From the repository root, run `pwsh -File tests/consumers/check.ps1 core`, then `dub test :mir` to populate the optional dependency cache, followed by `pwsh -File tests/consumers/check.ps1 mir`. [Generate the API reference](manual.md#api-reference) · [Run the Bernoulli example](getting-started.md#compile-and-run-the-bernoulli-model) · [Development checks](design.md#development-checks)
 - [ ] Review the versioned changelog entry, package metadata and third-party notices. Confirm the maintainer's decision on use of the CmdStanD name. The Stan Governing Body gives `board@mc-stan.org` as the contact for a written naming confirmation. [Naming guidance](https://discourse.mc-stan.org/t/using-the-name-stan-for-packages-derived-from-stan-cmdstan-cmdstanpy/40964/9) · [Third-party notices](third-party.md)
 - [ ] Recheck the registry entry for `cmdstand` and confirm the release tag is available. Record approval for publishing the tag, the GitHub release and the DUB package. [Registry lookup](https://code.dlang.org/api/packages/cmdstand/latest)
 
 ## Publish after approval
 
-1. Run the entire block together so a failed check stops the sequence. Enter the approved stable tag and the full commit ID whose checks passed. Run the verification steps again if remote main has changed.
+1. Run the entire block together so a failed check stops the sequence. Enter the approved stable tag and the full commit ID whose checks passed. Run the verification steps again if `origin/master` has changed.
 
    ```powershell
    & {
        $tag = Read-Host "Approved tag (vMAJOR.MINOR.PATCH)"
        if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid release tag" }
        $releaseCommit = Read-Host "Verified 40-character release commit"
-       git fetch origin main --tags
+       git fetch origin master --tags
        if ($LASTEXITCODE) { throw "Fetch failed" }
-       $main = git rev-parse origin/main
-       if ($LASTEXITCODE -or $releaseCommit -cne $main) { throw "Recheck the main revision" }
+       $remoteCommit = git rev-parse origin/master
+       if ($LASTEXITCODE -or $releaseCommit -cne $remoteCommit) { throw "Recheck the origin/master revision" }
 
        $changelog = git show "${releaseCommit}:CHANGELOG.md"
        if ($LASTEXITCODE) { throw "Cannot read CHANGELOG.md" }
