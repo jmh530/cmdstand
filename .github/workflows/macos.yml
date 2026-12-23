@@ -1,0 +1,10 @@
+name: CmdStanD macOS
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/ci.yml
+    with:
+      macos: true
