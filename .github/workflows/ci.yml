@@ -1,5 +1,13 @@
 name: CmdStanD
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -8,11 +16,8 @@ jobs:
     strategy: &compiler-matrix
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        compiler: [dmd-2.114.0, ldc-1.43.0]
-        exclude:
-          - os: macos-latest
-            compiler: dmd-2.114.0
+        os: &platforms ${{ fromJSON(inputs.macos && '["macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+        compiler: ${{ fromJSON(inputs.macos && '["ldc-1.43.0"]' || '["dmd-2.114.0", "ldc-1.43.0"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: *platforms
         stan: ['2.39.0', '2.40.0']
     runs-on: ${{ matrix.os }}
     steps:
